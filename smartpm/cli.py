@@ -220,8 +220,20 @@ def main_callback(
 # ----- commands ------------------------------------------------------------
 @app.command()
 @handle_errors
-def doctor() -> None:
+def doctor(
+    fix_path: bool = typer.Option(False, "--fix-path", help="Add the folder holding the smartpm command to your user PATH (no admin)."),
+) -> None:
     """Check which package managers are available and how to install missing ones."""
+    from smartpm import selfpath
+
+    me = selfpath.find_self()
+    if fix_path:
+        note = selfpath.fix_path(me)
+        if STATE["json"]:
+            emit_json({"command": me.as_dict(), "result": note})
+        else:
+            console.print(note, markup=False)
+        return
     engine = engine_factory()
     rows = []
     for b in engine.registry.all():
@@ -242,10 +254,14 @@ def doctor() -> None:
         "admin": is_admin(), "execution_policy": powershell_execution_policy(), "data_dir": str(data_dir()),
     }
     if STATE["json"]:
-        emit_json({"environment": env, "backends": rows})
+        emit_json({"environment": env, "command": me.as_dict(), "backends": rows})
         return
     for k, v in env.items():
         console.print(f"{k:17} {v if v is not None else 'unknown'}", markup=False)
+    if me.problem:
+        from rich.markup import escape
+
+        err_console.print(f"[yellow]warning:[/yellow] {escape(me.hint() or '')}")
     if env["execution_policy"] in ("Restricted", "AllSigned"):
         console.print("[yellow]PowerShell scripts are blocked; Scoop needs:[/yellow] Set-ExecutionPolicy -Scope CurrentUser RemoteSigned")
     table = make_table("Ecosystem", "Status", "Version / how to install")

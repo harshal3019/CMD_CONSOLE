@@ -51,14 +51,12 @@ The roadmap is below.
 
 **New to smartpm? Read the step-by-step [user manual](docs/MANUAL.md).** Changes per version: [CHANGELOG](CHANGELOG.md).
 
-Before the first release, install from source: `python -m pip install git+https://github.com/harshal3019/CMD_CONSOLE.git`
-(or clone and `python -m pip install -e .`, see *Development*).
-
-Once the first release is published:
+**`'smartpm' is not recognized` after `pip install`?** pip put the command in a folder that is not on
+PATH. Run `python -m smartpm doctor --fix-path`, then open a new terminal.
 
 | How | Command | Update with |
 |---|---|---|
-| winget (no Python needed) | `winget install harshal3019.smartpm` | `smartpm self-update` (runs `winget upgrade`) |
+| winget (no Python needed; coming soon, not in winget yet) | `winget install harshal3019.smartpm` | `smartpm self-update` (runs `winget upgrade`) |
 | pipx (recommended with Python) | `pipx install smartpm` | `smartpm self-update` (runs `pipx upgrade smartpm`) |
 | pip | `python -m pip install smartpm` | `smartpm self-update` (runs `pip install --upgrade smartpm`) |
 | standalone exe | download `smartpm-<version>-windows-x64.exe` from the [releases](https://github.com/harshal3019/CMD_CONSOLE/releases) | download the new one (`smartpm self-update --check` tells you when) |
@@ -121,7 +119,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 
 | Command | Purpose |
 |---|---|
-| `smartpm doctor` | Which managers are available, their versions, and the exact command to install missing ones |
+| `smartpm doctor [--fix-path]` | Which managers are available, their versions, and the exact command to install missing ones; warns when the `smartpm` command itself is not on PATH, `--fix-path` adds it (user PATH, no admin) |
 | `smartpm search <q> [-e eco]` | Search all available ecosystems |
 | `smartpm info <ref>` | Registry details, installed version, available versions |
 | `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK) |

@@ -2,6 +2,16 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `smartpm doctor` warns when the `smartpm` command itself is not on PATH (common after
+  `pip install --user`: "'smartpm' is not recognized"), and `smartpm doctor --fix-path` adds its
+  folder to the user PATH (Windows, no admin; Linux/macOS print the line to add).
+
+### Docs
+- Manual: a "'smartpm' is not recognized" section, pipx setup, SmartScreen note for the exe.
+
 ## 0.1.0 - first release
 
 The first public release. Everything below is new.

@@ -30,27 +30,29 @@ Pick **one** way.
 
 ### a) Standalone exe (Windows, no Python needed)
 
-After the first release is published:
+Download `smartpm-<version>-windows-x64.exe` from the
+[releases page](https://github.com/harshal3019/CMD_CONSOLE/releases), rename it to `smartpm.exe`
+and put it in a folder that is on your PATH. The exe is not code-signed, so Windows may show
+"Windows protected your PC": click **More info -> Run anyway**.
+
+Once smartpm is accepted into winget (not there yet), this will also work:
 
 ```powershell
 winget install harshal3019.smartpm
 ```
 
-or download `smartpm-<version>-windows-x64.exe` from the
-[releases page](https://github.com/harshal3019/CMD_CONSOLE/releases), rename it to `smartpm.exe`
-and put it in a folder that is on your PATH.
-
 ### b) With Python 3.10 or newer (Windows, Linux, macOS)
 
-After the first release is published:
-
 ```powershell
-pipx install smartpm          # recommended: its own isolated environment
+pipx install smartpm          # recommended: its own isolated environment, PATH handled for you
 # or
 python -m pip install smartpm
 ```
 
-### c) From the source code (works today, before any release)
+No pipx yet? `python -m pip install --user pipx`, then `python -m pipx ensurepath`, then open a
+new terminal.
+
+### c) From the source code (latest, unreleased changes)
 
 ```powershell
 git clone https://github.com/harshal3019/CMD_CONSOLE.git
@@ -60,8 +62,22 @@ python -m pip install -e .
 
 `-e` means "editable": when you `git pull` new code, smartpm uses it straight away.
 
-If `smartpm` is "not recognized" after installing, use `python -m smartpm` instead (same commands),
-or add Python's `Scripts` folder to your PATH.
+### "'smartpm' is not recognized"?
+
+This is the most common first problem. smartpm installed fine, but pip put the `smartpm` command
+in a folder that is not on your PATH, typically
+`C:\Users\<you>\AppData\Roaming\Python\Python313\Scripts` (pip shows a yellow
+"... which is not on PATH" warning when it happens). Fix it once:
+
+```powershell
+python -m smartpm doctor --fix-path      # adds that folder to your user PATH, no admin needed
+```
+
+Then **close the terminal and open a new one**, and `smartpm` works. Until then, every command
+also works as `python -m smartpm ...` (for example `python -m smartpm doctor`).
+`smartpm doctor` warns about this whenever it happens.
+
+Don't use `setx PATH ...` for this: it cuts a long PATH at 1024 characters.
 
 ### Check it works
 
@@ -499,7 +515,7 @@ To remove smartpm completely: `pipx uninstall smartpm` / `pip uninstall smartpm`
 
 | Problem | Fix |
 |---|---|
-| `smartpm` is not recognized | use `python -m smartpm ...`, or add Python's Scripts folder to PATH, or open a new terminal after installing |
+| `smartpm` is not recognized | `python -m smartpm doctor --fix-path`, then open a new terminal (details in [section 1](#smartpm-is-not-recognized)); meanwhile use `python -m smartpm ...` |
 | "No such option: --yes" | put `--yes` before the command: `smartpm --yes install git` |
 | A package manager is "not available" | run `smartpm doctor`; it prints the command that installs it |
 | Chocolatey says it needs admin | open the terminal with "Run as administrator" |

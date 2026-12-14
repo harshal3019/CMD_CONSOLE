@@ -24,7 +24,7 @@ from smartpm.policy import load_policy
 from smartpm.models import Verdict, to_dict
 from smartpm.paths import data_dir, db_path
 from smartpm.platform import is_admin, powershell_execution_policy
-from smartpm import insight
+from smartpm import insight, selfupdate
 from smartpm.llm import ClaudeAdvisor
 from smartpm.recommend import recommend as rank
 from smartpm.safety import SafetyChecker, SafetyReport
@@ -33,7 +33,7 @@ from smartpm.spec import canonical_ecosystem, parse_ref
 app = typer.Typer(
     help="smartpm - one safe, reversible CLI for every package ecosystem.",
     no_args_is_help=True,
-    add_completion=False,
+    add_completion=True,  # --install-completion / --show-completion (bash, zsh, fish, PowerShell)
 )
 snapshot_app = typer.Typer(help="Save and compare machine snapshots.", no_args_is_help=True)
 app.add_typer(snapshot_app, name="snapshot")
@@ -43,6 +43,20 @@ app.add_typer(policy_app, name="policy")
 console = Console(highlight=False, soft_wrap=False)
 err_console = Console(stderr=True, highlight=False)
 STATE: dict[str, Any] = {"json": False, "yes": False, "silent": False}
+
+def make_table(*headers: str) -> Table:
+    """A table whose long cells wrap instead of ending in "...", so redirected output and old
+    consoles never show a replacement character for the ellipsis."""
+    table = Table()
+    for header in headers:
+        table.add_column(header, overflow="fold")
+    return table
+
+
+def short_ts(ts: str) -> str:
+    """"2026-12-14T06:46:12+00:00" -> "2026-12-14 06:46:12" (tables say UTC in the header)."""
+    return (ts or "")[:19].replace("T", " ")
+
 
 VERDICT_STYLE = {Verdict.ALLOW: "green", Verdict.CAUTION: "yellow", Verdict.BLOCK: "red"}
 
@@ -168,6 +182,7 @@ def main_callback(
     json_out: bool = typer.Option(False, "--json", help="Machine-readable JSON output."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Answer yes to prompts (unattended)."),
     silent: bool = typer.Option(False, "--silent", "-s", help="Print only errors (and --json output). For scripts and scheduled tasks."),
+    no_color: bool = typer.Option(False, "--no-color", help="Plain text without colours (also: NO_COLOR=1)."),
     version: bool = typer.Option(False, "--version", help="Show version and exit.", is_eager=True),
 ) -> None:
     """Global options."""
@@ -178,6 +193,8 @@ def main_callback(
     STATE["yes"] = yes
     STATE["silent"] = silent
     console.quiet = silent
+    if no_color:
+        console.no_color = err_console.no_color = True
     if ctx.invoked_subcommand is None:
         console.print(ctx.get_help(), markup=False)
         raise typer.Exit()
@@ -214,7 +231,7 @@ def doctor() -> None:
         console.print(f"{k:17} {v if v is not None else 'unknown'}", markup=False)
     if env["execution_policy"] in ("Restricted", "AllSigned"):
         console.print("[yellow]PowerShell scripts are blocked; Scoop needs:[/yellow] Set-ExecutionPolicy -Scope CurrentUser RemoteSigned")
-    table = Table("Ecosystem", "Status", "Version / how to install")
+    table = make_table("Ecosystem", "Status", "Version / how to install")
     for r in rows:
         if not r["supported"]:
             table.add_row(r["ecosystem"], "[dim]n/a on this OS[/dim]", "")
@@ -248,7 +265,7 @@ def search(
     if STATE["json"]:
         emit_json({"results": results, "warnings": warnings})
         return
-    table = Table("Ref", "Version", "Name / description")
+    table = make_table("Ref", "Version", "Name / description")
     for r in results:
         desc = r.display_name or next(iter((r.description or "").strip().splitlines()), "")
         table.add_row(f"{r.ecosystem}:{r.name}", r.version or "", desc[:70] + ("..." if len(desc) > 70 else ""))
@@ -433,7 +450,7 @@ def list_cmd(
     if STATE["json"]:
         emit_json(pkgs)
         return
-    table = Table("Ref", "Version")
+    table = make_table("Ref", "Version")
     for p in sorted(pkgs, key=lambda p: (p.ecosystem, p.name.lower())):
         table.add_row(f"{p.ecosystem}:{p.name}", p.version or "unknown")
     console.print(table)
@@ -455,7 +472,7 @@ def outdated(
     if STATE["json"]:
         emit_json(pkgs)
         return
-    table = Table("Ref", "Installed", "Latest", "Pinned")
+    table = make_table("Ref", "Installed", "Latest", "Pinned")
     for p in pkgs:
         table.add_row(f"{p.ecosystem}:{p.name}", p.current or "unknown", p.latest or "unknown", "yes" if p.pinned else "")
     console.print(table)
@@ -493,7 +510,7 @@ def pins() -> None:
     if STATE["json"]:
         emit_json(data)
         return
-    table = Table("Ref", "Version", "Since")
+    table = make_table("Ref", "Version", "Since")
     for p in data:
         table.add_row(f"{p['ecosystem']}:{p['name']}", p["version"] or "installed", p["ts"])
     console.print(table)
@@ -507,9 +524,9 @@ def history(limit: int = typer.Option(30, help="Number of entries.")) -> None:
     if STATE["json"]:
         emit_json(entries)
         return
-    table = Table("#", "When (UTC)", "Op", "Ref", "From", "To", "Status")
+    table = make_table("#", "When (UTC)", "Op", "Ref", "From", "To", "Status")
     for e in entries:
-        table.add_row(str(e.id), e.ts, e.op, f"{e.ecosystem}:{e.name}", e.from_version or "-", e.to_version or "-", e.status)
+        table.add_row(str(e.id), short_ts(e.ts), e.op, f"{e.ecosystem}:{e.name}", e.from_version or "-", e.to_version or "-", e.status)
     console.print(table)
 
 
@@ -570,7 +587,7 @@ def recommend_cmd(
     cols = ["Score", "Ref", "Why", "Manager", "Source"]
     if explain_score:
         cols += ["Task", "Mgr", "Inst", "Rank"]
-    table = Table(*cols)
+    table = make_table(*cols)
     for r in recs:
         row = [f"{r.score:.0f}", f"{r.ecosystem}:{r.id}", r.why, "ok" if r.available else "missing",
                "catalog" if r.source == "catalog" else "Claude (verified)"]
@@ -632,13 +649,74 @@ def duplicates_cmd(eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", 
     if not groups:
         console.print("No duplicates: no software is installed through more than one package manager.", markup=False)
         return
-    table = Table("Software", "Installed via", "Remove one with")
+    table = make_table("Software", "Installed via", "Remove one with")
     for g in groups:
         via = "\n".join(f"{p.ecosystem}:{p.name} {p.version or ''}".rstrip() for p in g.packages)
         table.add_row(g.software, via, f"smartpm uninstall {g.packages[-1].ecosystem}:{g.packages[-1].name}")
     console.print(table)
     console.print(f"{len(groups)} duplicate(s). Two copies can shadow each other on PATH and update separately; "
                   "check `smartpm why <ref>` before removing one.", style="dim", markup=False)
+
+
+COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")
+
+
+@app.command("completion")
+@handle_errors
+def completion_cmd(shell: str = typer.Argument(..., help="powershell, pwsh, bash, zsh or fish.")) -> None:
+    """Print the tab-completion script for SHELL (or run: smartpm --install-completion).
+
+    PowerShell:  smartpm completion powershell | Out-String | Invoke-Expression
+    (add that line to $PROFILE to keep it). bash:  eval "$(smartpm completion bash)"
+    """
+    from typer._completion_shared import get_completion_script  # Typer's own generator
+
+    shell = shell.lower()
+    if shell not in COMPLETION_SHELLS:
+        raise SmartpmError(f"Unknown shell '{shell}'.", hint=f"Use one of: {', '.join(COMPLETION_SHELLS)}")
+    sys.stdout.write(get_completion_script(prog_name="smartpm", complete_var="_SMARTPM_COMPLETE", shell=shell))
+
+
+@app.command("self-update")
+@handle_errors
+def self_update_cmd(check: bool = typer.Option(False, "--check", help="Only report whether a newer smartpm exists.")) -> None:
+    """Upgrade smartpm itself, the same way it was installed (winget, pipx or pip)."""
+    engine = engine_factory()
+    method = selfupdate.detect_install()
+    latest = selfupdate.latest_version(engine.registry.http)
+    newer = latest is not None and selfupdate.is_newer(latest)
+    if STATE["json"] and (check or not newer or latest is None):
+        emit_json({"current": __version__, "latest": latest, "update_available": newer, "installed_with": method.kind,
+                   "command": method.command, "hint": method.hint or None})
+        raise typer.Exit(EXIT_FAILED if latest is None else 0)
+    if latest is None:
+        raise SmartpmError("Could not find the newest smartpm version on PyPI (offline, or not published yet).",
+                           hint=f"Check {selfupdate.RELEASES_URL}")
+    if not newer:
+        console.print(f"smartpm {__version__} is up to date.", markup=False)
+        return
+    console.print(f"smartpm {latest} is available (installed: {__version__}, via {method.kind}).", markup=False)
+    if check:
+        if method.command:
+            console.print("Update with: smartpm self-update", markup=False)
+        return
+    if method.command is None:
+        raise SmartpmError(f"smartpm cannot update this copy itself ({method.kind} install).", hint=method.hint)
+    if not confirm(f"Run: {' '.join(method.command)} ?"):
+        raise typer.Exit(EXIT_FAILED)
+    res = engine.registry.runner.run(method.command[0], method.command[1:], timeout=900)
+    status = "ok" if res.ok else "failed"
+    if engine.audit is not None:
+        engine.audit.write("self-update", method.kind, "smartpm", __version__, latest if res.ok else __version__, status,
+                           None if res.ok else res.output[-500:])
+    if STATE["json"]:
+        emit_json({"current": __version__, "latest": latest, "updated": res.ok, "installed_with": method.kind,
+                   "command": method.command, "output": res.output[-2000:]})
+    elif res.ok:
+        console.print(f"Updated smartpm {__version__} -> {latest}.", style="green", markup=False)
+    if not res.ok:
+        raise SmartpmError(f"Self-update failed (exit {res.returncode}).",
+                           hint=f"Run it yourself: {' '.join(method.command)}")
 
 
 @snapshot_app.command("save")
@@ -676,7 +754,7 @@ def snapshot_diff(name: str) -> None:
     if not diff:
         console.print("No differences.")
         return
-    table = Table("Change", "Ref", "Snapshot", "Current")
+    table = make_table("Change", "Ref", "Snapshot", "Current")
     for d in diff:
         table.add_row(d["change"], f"{d['ecosystem']}:{d['name']}", d["snapshot"] or "-", d["current"] or "-")
     console.print(table)
@@ -714,7 +792,7 @@ def apply(
     changes = [p for p in plan if p.changes]
     problems = [p for p in plan if p.action in ("blocked", "error")]
     if not STATE["json"]:
-        table = Table("Action", "Ref", "From", "To", "Why")
+        table = make_table("Action", "Ref", "From", "To", "Why")
         for p in plan:
             style = PLAN_STYLE.get(p.action, "")
             table.add_row(f"[{style}]{p.action}[/{style}]", p.ref if not p.ecosystem or p.name is None else f"{p.ecosystem}:{p.name}",
@@ -798,13 +876,24 @@ def audit(limit: int = typer.Option(30, help="Number of events (newest last)."))
     if STATE["json"]:
         emit_json(events)
         return
-    table = Table("When (UTC)", "User@host", "Op", "Ref", "Before", "After", "Status")
+    table = make_table("When (UTC)", "User@host", "Op", "Ref", "Before", "After", "Status")
     for e in events:
-        table.add_row(e.get("ts", "")[:19], f"{e.get('user')}@{e.get('host')}", e.get("op", ""), f"{e.get('ecosystem')}:{e.get('name')}",
+        table.add_row(short_ts(e.get("ts", "")), f"{e.get('user')}@{e.get('host')}", e.get("op", ""), f"{e.get('ecosystem')}:{e.get('name')}",
                       e.get("before") or "-", e.get("after") or "-", e.get("status", ""))
     console.print(table)
 
 
+def safe_streams() -> None:
+    """Never crash on a character the output encoding lacks (old consoles, redirected output in a
+    legacy code page): print a replacement character instead."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> None:
     """Console-script entry point."""
+    safe_streams()
     app()

@@ -15,7 +15,7 @@ COMMANDS = [
     ["doctor"], ["search", "tool"], ["info", "fake:tool"], ["check", "fake:tool"],
     ["install", "fake:lib"], ["upgrade", "fake:tool"], ["upgrade", "--all"], ["use", "fake:tool@1.0"],
     ["list"], ["outdated"], ["pin", "fake:tool"], ["pins"], ["unpin", "fake:tool"], ["history"],
-    ["rollback"], ["recommend", "tool"], ["recommend", "tool", "--explain-score"], ["why", "fake:tool"], ["duplicates"], ["export"], ["audit"], ["policy", "show"],
+    ["rollback"], ["recommend", "tool"], ["recommend", "tool", "--explain-score"], ["why", "fake:tool"], ["duplicates"], ["self-update", "--check"], ["export"], ["audit"], ["policy", "show"],
     ["snapshot", "save", "s1"], ["snapshot", "list"], ["snapshot", "diff", "s1"], ["uninstall", "fake:lib"],
 ]
 

@@ -5,6 +5,10 @@ from every ecosystem. smartpm does not replace winget, Scoop, Chocolatey, pip or
 them with the same commands, checks every package before it is installed, and records every change
 so it can be undone.
 
+![smartpm demo: a typo is blocked, a real package is allowed, recommend, install, upgrade with SHA256 check, history and rollback](docs/demo.gif)
+
+<sub>Real output, recorded with `tools/make_demo_gif.py`.</sub>
+
 | Idea | What it means |
 |---|---|
 | Universal | `smartpm install git npm:typescript pip:requests@2.31.0` works the same for every ecosystem |
@@ -15,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**Phase 5 (smart layer: Claude suggestions, `--explain-score`, `why`, duplicates) complete.** 19 backends:
+**All six phases complete** (latest: Phase 6, polish: completion, self-update, packaging). 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -35,21 +39,43 @@ so it can be undone.
 | PowerShell Gallery | live: doctor, search, info, check (incl. typos), list, outdated on Windows PowerShell 5.1 / PowerShellGet 1.0.0.1 |
 | Setup files / policy / audit | live (2026-12-14): `apply` of a url + PyPI + pinned-package file installed everything (ripgrep SHA256-verified), the re-run changed nothing, a denied package and a policy version violation were blocked with exit 2 (also with `--force`), and every step landed in the audit log |
 | Smart layer | live (2026-12-14): `why` on PyPI (idna: NOT SAFE, needed by requests; requests: SAFE) and winget (UNKNOWN), `recommend --explain-score`, `duplicates`; all 159 catalog/equivalents ids confirmed by `tools/verify_data.py`. The Claude path is tested with recorded API replies only (no API key on the test machine) |
+| Packaging | live (2026-12-14): wheel + sdist build and pass `twine check --strict`; the wheel installs in a clean venv and runs; the PyInstaller `smartpm.exe` (18 MB, no Python needed) runs doctor/recommend/check/completion; the generated winget manifest passes `winget validate`; PowerShell tab completion works (`TabExpansion2`). Not yet published |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
 | apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
 
 The roadmap is below.
 
-## Install (development)
+## Install
+
+Once the first release is published:
+
+| How | Command | Update with |
+|---|---|---|
+| winget (no Python needed) | `winget install harshal3019.smartpm` | `smartpm self-update` (runs `winget upgrade`) |
+| pipx (recommended with Python) | `pipx install smartpm` | `smartpm self-update` (runs `pipx upgrade smartpm`) |
+| pip | `python -m pip install smartpm` | `smartpm self-update` (runs `pip install --upgrade smartpm`) |
+| standalone exe | download `smartpm-<version>-windows-x64.exe` from the [releases](https://github.com/harshal3019/CMD_CONSOLE/releases) | download the new one (`smartpm self-update --check` tells you when) |
+
+`smartpm self-update --check` only reports whether a newer version exists (read from PyPI).
+
+Requires Python 3.10+ (except the exe). Runtime dependencies: `typer`, `rich`, `httpx`, `pyyaml`.
+
+### Development
 
 ```powershell
-git clone <this repo>; cd smartpm
+git clone https://github.com/harshal3019/CMD_CONSOLE.git; cd CMD_CONSOLE
 python -m pip install -e ".[dev]"
 python -m pytest
 smartpm doctor
 ```
 
-Requires Python 3.10+. Runtime dependencies: `typer`, `rich`, `httpx`, `pyyaml`.
+### Tab completion
+
+```powershell
+smartpm --install-completion          # detects your shell (PowerShell, bash, zsh, fish) and installs it
+smartpm completion powershell | Out-String | Invoke-Expression   # this session only; add to $PROFILE to keep it
+eval "$(smartpm completion bash)"     # bash
+```
 
 ## Package references
 
@@ -115,8 +141,12 @@ same place.
 
 Global options: `--json` (machine-readable output; every command supports it), `--yes` / `-y`
 (answer yes, required for prompts when not running in a terminal), `--silent` / `-s` (print
-nothing; read the exit code), `--version`. Without a terminal and without `--yes`, smartpm never
+nothing; read the exit code), `--no-color` (or `NO_COLOR=1`), `--version`. Without a terminal and without `--yes`, smartpm never
 waits for input: it refuses the change and exits 1.
+
+Output is plain-text safe: tables fall back to ASCII borders when the console cannot show box
+characters, long cells wrap instead of being cut with "…", and a character the console's code page
+lacks is printed as `?` instead of crashing (old conhost, output redirected to a file).
 
 ### Exit codes
 
@@ -310,7 +340,11 @@ smartpm/
   insight.py        `why` (dependents, removal verdict) and duplicate detection. Read-only.
   data/catalog.json Task -> package ids. Every id verified against its registry.
   data/equivalents.json  Same software under different managers (verified ids).
+  selfupdate.py     How smartpm was installed (winget/exe/pipx/pip/source) and how to upgrade it.
 tools/verify_data.py     Re-checks every id in the data files against the live registries.
+tools/make_demo_gif.py   Renders docs/demo.gif from real smartpm runs.
+packaging/               PyInstaller entry point and the winget manifest generator.
+.github/workflows/       ci.yml (tests on every push), release.yml (tag -> PyPI, exe, GitHub release).
   data/popular.json Typosquat reference names.
 ```
 
@@ -354,6 +388,24 @@ smartpm outdated
 
 Attach those files to a bug report; they become test fixtures.
 
+## Releasing (maintainers)
+
+1. Bump `__version__` in `smartpm/__init__.py` (the only place the version lives), commit.
+2. `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` then runs the tests,
+   builds the sdist/wheel and `smartpm-<version>-windows-x64.exe`, creates the GitHub release (exe,
+   `SHA256SUMS.txt`, winget manifests) and publishes to PyPI.
+3. **One-time PyPI setup** (before the first tag): on pypi.org, *Your projects -> Publishing -> Add a
+   pending publisher*: project `smartpm`, owner `harshal3019`, repository `CMD_CONSOLE`, workflow
+   `release.yml`, environment `pypi`; and in GitHub *Settings -> Environments* create `pypi`. No
+   token is stored anywhere (trusted publishing).
+4. **winget:** unzip `winget-manifests-<version>.zip` from the release and submit it to
+   [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) (`wingetcreate submit <folder>`
+   or a pull request). Later versions: the same, or `wingetcreate update harshal3019.smartpm`.
+
+Local checks: `python -m pip install ".[release]"`, then `python -m build`, `twine check --strict dist/*`,
+`pyinstaller ... packaging/smartpm_entry.py` (same flags as the workflow) and
+`python packaging/winget/make_manifest.py --version X --exe <exe>` + `winget validate --manifest <folder>`.
+
 ## Tests
 
 ```powershell
@@ -376,4 +428,4 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 3. ~~**direct backend**~~ (done; open items: removing one old side-by-side version, `.7z` assets, GitHub Enterprise hosts).
 4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
 5. ~~**Smart layer**~~ (done; open items: live Claude run with a real key, `why` for winget/conda/PowerShell Gallery, recursive dependents).
-6. **Polish:** completion, self-update, PyPI + winget packaging.
+6. ~~**Polish**~~ (done; open items: first tagged release, PyPI publisher setup and winget submission by the maintainer, arm64 exe, code-signing the exe).

@@ -1,0 +1,116 @@
+name: Release
+
+# Runs when a version tag is pushed:  git tag v0.1.0 && git push origin v0.1.0
+# 1. tests, 2. sdist + wheel, 3. standalone Windows exe, 4. GitHub release (exe, checksums,
+# winget manifests), 5. PyPI via trusted publishing (one-time setup on pypi.org: see README).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  dist:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tag must match smartpm.__version__
+        run: |
+          VERSION=$(python -c "import re;print(re.search(r'__version__ = \"(.+?)\"', open('smartpm/__init__.py').read()).group(1))")
+          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $VERSION"; exit 1; }
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . "pyinstaller>=6"
+      - name: Build smartpm.exe
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
+          pyinstaller --noconfirm --clean --onefile --name smartpm --collect-data smartpm `
+            --collect-submodules rich._unicode_data packaging/smartpm_entry.py
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist/smartpm.exe "release/smartpm-$v-windows-x64.exe"
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release/*.exe | Select-Object -First 1
+          & $exe.FullName --version
+          & $exe.FullName --json doctor | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: winget manifests and checksums
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
+          python packaging/winget/make_manifest.py --version $v --exe "release/smartpm-$v-windows-x64.exe" --out winget
+          if (Get-Command winget -ErrorAction SilentlyContinue) {   # not on every runner image
+            winget validate --manifest (Get-ChildItem -Recurse -Directory winget/manifests | Where-Object Name -eq $v).FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Compress-Archive -Path winget/manifests -DestinationPath "release/winget-manifests-$v.zip"
+          $sums = Get-ChildItem release -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          $sums | Set-Content -Encoding ascii release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: release/
+
+  github-release:
+    needs: [dist, exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "smartpm $GITHUB_REF_NAME" \
+            --generate-notes artifacts/exe/* artifacts/dist/*
+
+  pypi:
+    needs: [dist, exe]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

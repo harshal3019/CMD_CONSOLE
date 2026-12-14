@@ -1,0 +1,77 @@
+{
+  "formulae": [
+    {
+      "name": "wget",
+      "full_name": "wget",
+      "tap": "homebrew/core",
+      "desc": "Internet file retriever",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://www.gnu.org/software/wget/",
+      "versions": {
+        "stable": "1.25.0",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "versioned_formulae": [],
+      "installed": [
+        {
+          "version": "1.24.5",
+          "used_options": [],
+          "built_as_bottle": true,
+          "poured_from_bottle": true,
+          "installed_as_dependency": false,
+          "installed_on_request": true
+        }
+      ],
+      "linked_keg": "1.24.5",
+      "pinned": false,
+      "outdated": true
+    },
+    {
+      "name": "python@3.13",
+      "full_name": "python@3.13",
+      "tap": "homebrew/core",
+      "desc": "Interpreted, interactive, object-oriented programming language",
+      "license": "Python-2.0",
+      "homepage": "https://www.python.org/",
+      "versions": {
+        "stable": "3.13.18",
+        "head": null,
+        "bottle": true
+      },
+      "versioned_formulae": [
+        "python@3.15",
+        "python@3.14",
+        "python@3.12",
+        "python@3.11",
+        "python@3.10",
+        "python@3.9"
+      ],
+      "installed": [
+        {
+          "version": "3.13.18",
+          "installed_as_dependency": true,
+          "installed_on_request": false
+        }
+      ],
+      "linked_keg": "3.13.18",
+      "pinned": true,
+      "outdated": false
+    }
+  ],
+  "casks": [
+    {
+      "token": "firefox",
+      "full_token": "firefox",
+      "tap": "homebrew/cask",
+      "name": [
+        "Mozilla Firefox"
+      ],
+      "desc": "Web browser",
+      "homepage": "https://www.mozilla.org/firefox/",
+      "version": "162.0",
+      "installed": "161.0",
+      "outdated": true
+    }
+  ]
+}

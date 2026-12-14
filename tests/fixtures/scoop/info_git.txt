@@ -1,0 +1,26 @@
+
+
+Name        : git
+Description : A free and open source distributed version control system.
+Version     : 2.56.1.2
+Source      : main
+Website     : https://gitforwindows.org
+License     : GPL-2.0-only
+Updated at  : 01-12-2026 01:54:10
+Updated by  : github-actions[bot]
+Binaries    : bin\sh.exe | bin\bash.exe | cmd\git.exe | cmd\gitk.exe | cmd\git-gui.exe | cmd\scalar.exe | git-bash.exe 
+              | usr\bin\gpg.exe | usr\bin\gpg-agent.exe | usr\bin\gpgconf.exe | usr\bin\gpg-connect-agent.exe | 
+              usr\bin\pinentry.exe
+Shortcuts   : Git\Git Bash | Git\Git CMD | Git\Git GUI
+Environment : GIT_INSTALL_ROOT = <root>
+Notes       : To register file associations, please execute the following command:
+              reg import "<root>\install-associations.reg"
+              
+              To register the context menu entry, please execute the following command:
+              reg import "<root>\install-context.reg"
+              
+              To set Git Credential Manager Core for portable Git, please execute the following command:
+              git config --system credential.helper manager
+
+
+

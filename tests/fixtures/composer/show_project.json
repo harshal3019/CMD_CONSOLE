@@ -1,0 +1,13 @@
+{
+    "installed": [
+        {
+            "name": "psr/log",
+            "direct-dependency": true,
+            "homepage": "https://github.com/php-fig/log",
+            "source": "https://github.com/php-fig/log/tree/2.0.0",
+            "version": "2.0.0",
+            "description": "Common interface for logging libraries",
+            "abandoned": false
+        }
+    ]
+}

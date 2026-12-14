@@ -1,0 +1,32 @@
+{
+  "formulae": [
+    {
+      "name": "wget",
+      "full_name": "wget",
+      "tap": "homebrew/core",
+      "desc": "Internet file retriever",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://www.gnu.org/software/wget/",
+      "versions": {
+        "stable": "1.25.0",
+        "head": "HEAD",
+        "bottle": true
+      },
+      "versioned_formulae": [],
+      "installed": [
+        {
+          "version": "1.24.5",
+          "used_options": [],
+          "built_as_bottle": true,
+          "poured_from_bottle": true,
+          "installed_as_dependency": false,
+          "installed_on_request": true
+        }
+      ],
+      "linked_keg": "1.24.5",
+      "pinned": false,
+      "outdated": true
+    }
+  ],
+  "casks": []
+}

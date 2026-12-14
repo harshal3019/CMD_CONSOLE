@@ -1,0 +1,2 @@
+ .--.                  Pacman v7.0.0 - libalpm v15.0.0
+/ _.-' .-.  .-.  .-.   Copyright (C) 2006-2024 Pacman Development Team

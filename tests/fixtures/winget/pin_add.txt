@@ -1,0 +1,2 @@
+Found Strings [Microsoft.Sysinternals.Strings]
+Pin added successfully

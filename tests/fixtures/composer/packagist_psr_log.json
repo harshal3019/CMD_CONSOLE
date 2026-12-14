@@ -1,0 +1,84 @@
+{
+  "package": {
+    "name": "psr/log",
+    "description": "Common interface for logging libraries",
+    "time": "2012-12-21T08:45:50+00:00",
+    "maintainers": [
+      {
+        "name": "Seldaek",
+        "avatar_url": "https://www.gravatar.com/avatar/b69782e1d7f426ef78f61d159c466a536372eff931f13981ac578fa3f4649352?d=identicon"
+      },
+      {
+        "name": "michaelcullum",
+        "avatar_url": "https://www.gravatar.com/avatar/51b8f5fa2478c474c026976512454ce9953323d2d07d0a5320b3a3bd3f4653d8?d=identicon"
+      },
+      {
+        "name": "fig",
+        "avatar_url": "https://www.gravatar.com/avatar/b93dc5a9591fbfe3ead8b344eeddb3a8b10191e3696afcc93bed806629c2d724?d=identicon"
+      }
+    ],
+    "versions": {
+      "dev-master": {
+        "version": "dev-master",
+        "time": "2024-09-11T13:17:53+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": "https://github.com/php-fig/log"
+      },
+      "3.0.2": {
+        "version": "3.0.2",
+        "time": "2024-09-11T13:17:53+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": "https://github.com/php-fig/log"
+      },
+      "3.0.1": {
+        "version": "3.0.1",
+        "time": "2024-08-21T13:31:24+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": "https://github.com/php-fig/log"
+      },
+      "2.0.0": {
+        "version": "2.0.0",
+        "time": "2021-07-14T16:41:46+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": "https://github.com/php-fig/log"
+      },
+      "1.1.4": {
+        "version": "1.1.4",
+        "time": "2021-05-03T11:20:27+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": "https://github.com/php-fig/log"
+      },
+      "1.0.0": {
+        "version": "1.0.0",
+        "time": "2012-12-21T11:40:51+00:00",
+        "license": [
+          "MIT"
+        ],
+        "homepage": ""
+      }
+    },
+    "type": "library",
+    "repository": "https://github.com/php-fig/log",
+    "github_stars": 10418,
+    "github_watchers": 58,
+    "github_forks": 193,
+    "github_open_issues": 8,
+    "language": "PHP",
+    "downloads": {
+      "total": 1387074011,
+      "monthly": 44731426,
+      "daily": 1630854
+    },
+    "favers": 10602
+  }
+}

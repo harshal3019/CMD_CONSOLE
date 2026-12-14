@@ -1,0 +1,137 @@
+"""npm backend (global packages). Registry data comes from the npm HTTP API."""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import quote
+
+from smartpm.backends.base import Backend
+from smartpm.models import (
+    InstalledPackage,
+    OutdatedPackage,
+    PackageFacts,
+    PackageInfo,
+    OpResult,
+    SearchResult,
+)
+
+REGISTRY = "https://registry.npmjs.org"
+SEARCH_URL = REGISTRY + "/-/v1/search?text={q}&size={n}"
+DOWNLOADS_URL = "https://api.npmjs.org/downloads/point/last-week/{name}"
+
+
+def _load(text: str) -> dict:
+    start = text.find("{")
+    if start < 0:
+        return {}
+    try:
+        data = json.loads(text[start:])
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def parse_ls(text: str) -> list[InstalledPackage]:
+    """Parse ``npm ls -g --json --depth=0``."""
+    deps = _load(text).get("dependencies") or {}
+    return [InstalledPackage("npm", n, d.get("version")) for n, d in deps.items() if isinstance(d, dict)]
+
+
+def parse_outdated(text: str) -> list[OutdatedPackage]:
+    """Parse ``npm outdated -g --json``."""
+    return [
+        OutdatedPackage("npm", n, d.get("current"), d.get("latest"))
+        for n, d in _load(text).items()
+        if isinstance(d, dict)
+    ]
+
+
+def parse_search_json(data: dict) -> list[SearchResult]:
+    """Parse the registry search API response."""
+    out = []
+    for obj in data.get("objects") or []:
+        pkg = obj.get("package") or {}
+        if pkg.get("name"):
+            out.append(SearchResult("npm", pkg["name"], pkg.get("version"), description=pkg.get("description")))
+    return out
+
+
+def info_from_doc(doc: dict) -> PackageInfo:
+    """Build PackageInfo from a registry packument."""
+    latest = (doc.get("dist-tags") or {}).get("latest")
+    maint = doc.get("maintainers") or []
+    return PackageInfo(
+        ecosystem="npm",
+        name=doc.get("name") or "",
+        version=latest,
+        publisher=(maint[0].get("name") if maint and isinstance(maint[0], dict) else None),
+        description=doc.get("description") or None,
+        homepage=doc.get("homepage") or None,
+        license=doc.get("license") if isinstance(doc.get("license"), str) else None,
+        versions=list((doc.get("versions") or {}).keys()) or None,
+    )
+
+
+def facts_from_doc(doc: dict, downloads: int | None) -> PackageFacts:
+    """Safety facts from a packument plus weekly downloads."""
+    times = doc.get("time") or {}
+    latest = (doc.get("dist-tags") or {}).get("latest")
+    latest_meta = (doc.get("versions") or {}).get(latest) or {}
+    info = info_from_doc(doc)
+    return PackageFacts(
+        exists=True,
+        latest_version=latest,
+        publisher=info.publisher,
+        first_release=(times.get("created") or "")[:10] or None,
+        latest_release=(times.get(latest) or times.get("modified") or "")[:10] or None,
+        downloads=downloads,
+        deprecated=bool(latest_meta.get("deprecated")) if latest_meta else None,
+    )
+
+
+class NpmBackend(Backend):
+    """Global npm packages."""
+
+    name = "npm"
+    display = "npm (global)"
+    tool = "npm"
+    kind = "library"
+    osv_ecosystem = "npm"
+    install_hint = "winget install OpenJS.NodeJS.LTS"
+
+    def _doc(self, name: str):
+        return self.http.get_json(f"{REGISTRY}/{quote(name, safe='@')}")
+
+    def search(self, query: str, limit: int = 20) -> list[SearchResult]:
+        res = self.http.get_json(SEARCH_URL.format(q=quote(query), n=limit))
+        return parse_search_json(res.data) if res.ok and isinstance(res.data, dict) else []
+
+    def info(self, name: str) -> PackageInfo | None:
+        res = self._doc(name)
+        return info_from_doc(res.data) if res.ok and isinstance(res.data, dict) else None
+
+    def facts(self, name: str) -> PackageFacts:
+        res = self._doc(name)
+        if res.not_found:
+            return PackageFacts(exists=False)
+        if not res.ok or not isinstance(res.data, dict):
+            return PackageFacts()
+        dl = self.http.get_json(DOWNLOADS_URL.format(name=quote(name, safe="@")))
+        downloads = dl.data.get("downloads") if dl.ok and isinstance(dl.data, dict) else None
+        return facts_from_doc(res.data, downloads)
+
+    def installed(self) -> list[InstalledPackage]:
+        return parse_ls(self.run(["ls", "-g", "--json", "--depth=0"], timeout=120).stdout)
+
+    def outdated(self) -> list[OutdatedPackage]:
+        # npm outdated exits 1 when anything is outdated; parse stdout regardless.
+        return parse_outdated(self.run(["outdated", "-g", "--json"], timeout=300).stdout)
+
+    def install(self, name: str, version: str | None = None) -> OpResult:
+        return self.op_result(self.run(["install", "-g", f"{name}@{version}" if version else name]))
+
+    def uninstall(self, name: str) -> OpResult:
+        return self.op_result(self.run(["uninstall", "-g", name]))
+
+    def upgrade(self, name: str) -> OpResult:
+        return self.op_result(self.run(["install", "-g", f"{name}@latest"]))

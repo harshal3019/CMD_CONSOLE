@@ -1,0 +1,4 @@
+   -    \    |    / 
+Name  Id                Version  Source
+------------------------------------
+fd    sharkdp.fd        10.2.0   winget

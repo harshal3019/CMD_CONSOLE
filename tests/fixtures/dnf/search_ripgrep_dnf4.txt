@@ -1,0 +1,4 @@
+========================= Name Exactly Matched: ripgrep =========================
+ripgrep.x86_64 : Line oriented search tool using Rust's regex library
+======================== Name & Summary Matched: ripgrep ========================
+rust-ripgrep-devel.noarch : Line-oriented search tool that recursively searches the current directory for a regex pattern

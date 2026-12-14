@@ -1,0 +1,13 @@
+C:\Users\u\go\bin\fzf.exe: go1.25.4
+	path	github.com/junegunn/fzf
+	mod	github.com/junegunn/fzf	v0.54.0	h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+	dep	github.com/mattn/go-isatty	v0.0.20	h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+	build	-buildmode=exe
+	build	GOOS=windows
+C:\Users\u\go\bin\gopls.exe: go1.25.4
+	path	golang.org/x/tools/gopls
+	mod	golang.org/x/tools/gopls	v0.15.2	h1:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+	build	GOOS=windows
+C:\Users\u\go\bin\local.exe: go1.25.4
+	path	example.com/local
+	mod	example.com/local	(devel)	

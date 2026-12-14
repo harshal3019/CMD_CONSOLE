@@ -1,0 +1,5 @@
+
+--STDERR--
+Changed current directory to C:/Users/u/AppData/Roaming/Composer
+Composer could not find a composer.json file in C:\Users\u\AppData\Roaming\Composer
+To initialize a project, please create a composer.json file. See https://getcomposer.org/basic-usage

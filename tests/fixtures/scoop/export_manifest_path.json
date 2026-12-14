@@ -1,0 +1,23 @@
+{
+    "buckets": [
+        {
+            "Name": "main",
+            "Source": "https://github.com/ScoopInstaller/Main.git",
+            "Updated": {
+                "value": "\/Date(1796963415000)\/",
+                "DisplayHint": 2,
+                "DateTime": "11 December 2026 10:00:15"
+            },
+            "Manifests": 1742
+        }
+    ],
+    "apps": [
+        {
+            "Name": "fd",
+            "Version": "10.5.2",
+            "Source": "C:\\Users\\u\\scoop\\buckets\\main\\bucket\\fd.json",
+            "Updated": "\/Date(1796979041573)\/",
+            "Info": ""
+        }
+    ]
+}

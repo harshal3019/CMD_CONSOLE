@@ -1,0 +1,4 @@
+{"numpy": [{"build": "py312h7f3d1c2_0", "channel": "https://conda.anaconda.org/conda-forge/win-64", "name": "numpy", "version": "2.4.0"},
+           {"build": "py312h7f3d1c2_0", "channel": "https://conda.anaconda.org/conda-forge/win-64", "name": "numpy", "version": "2.5.3"},
+           {"build": "py313h7f3d1c2_0", "channel": "https://conda.anaconda.org/conda-forge/win-64", "name": "numpy", "version": "2.5.5"},
+           {"build": "py312h7f3d1c2_0", "channel": "https://conda.anaconda.org/conda-forge/win-64", "name": "numpy", "version": "2.5.5"}]}

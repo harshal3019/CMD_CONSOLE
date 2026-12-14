@@ -1,0 +1,11 @@
+Found Strings [Microsoft.Sysinternals.Strings] Version 2.54
+This application is licensed to you by its owner.
+Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.
+Downloading https://download.sysinternals.com/files/Strings.zip
+Successfully verified installer hash
+Extracting archive...
+Successfully extracted archive
+Starting package install...
+Path environment variable modified; restart your shell to use the new value.
+Command line alias added: "strings"
+Successfully installed

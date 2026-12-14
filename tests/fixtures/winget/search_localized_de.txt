@@ -1,0 +1,5 @@
+Name               ID                      Version    Quelle
+---------------------------------------------------------
+Git                Git.Git                 2.56.1.2   winget
+GitHub CLI         GitHub.cli              2.80.0     winget
+2 Pakete gefunden.

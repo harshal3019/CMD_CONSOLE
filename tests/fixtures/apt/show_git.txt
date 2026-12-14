@@ -1,0 +1,28 @@
+Package: git
+Version: 1:2.43.0-1ubuntu7.3
+Priority: optional
+Section: vcs
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: Jonathan Nieder <jrnieder@gmail.com>
+Installed-Size: 22926
+Depends: libc6 (>= 2.38), libcurl3t64-gnutls (>= 7.56.1), git-man (>> 1:2.43.0)
+Homepage: https://git-scm.com/
+Description: fast, scalable, distributed revision control system
+ Git is popular version control system designed to handle very large
+ projects with speed and efficiency; it is used for many high profile
+ open source projects, most notably the Linux kernel.
+ .
+ Git falls in the category of distributed source code management tools.
+
+Package: git
+Version: 1:2.43.0-1ubuntu7
+Priority: optional
+Section: vcs
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Homepage: https://git-scm.com/
+Description: fast, scalable, distributed revision control system
+ Git is popular version control system designed to handle very large
+ projects with speed and efficiency.
+

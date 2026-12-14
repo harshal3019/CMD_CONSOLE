@@ -1,0 +1,16 @@
+fd: 10.4.2 -> HEAD (forced)
+Updating one outdated app:
+Updating 'fd' (10.4.2 -> 10.5.2)
+Downloading new version
+Loading fd-v10.5.2-x86_64-pc-windows-msvc.zip from cache
+Checking hash of [36mfd-v10.5.2-x86_64-pc-windows-msvc.zip[0m... OK.
+Uninstalling 'fd' (10.4.2)
+Removing shim 'fd.shim'.
+Removing shim 'fd.exe'.
+Unlinking ~\scoop\apps\fd\current
+Installing 'fd' (10.5.2) [64bit] from 'main' bucket
+Loading fd-v10.5.2-x86_64-pc-windows-msvc.zip from cache
+Extracting [36mfd-v10.5.2-x86_64-pc-windows-msvc.zip[0m... Done.
+Linking ~\scoop\apps\fd\current => ~\scoop\apps\fd\10.5.2
+Creating shim for 'fd'.
+'fd' (10.5.2) was installed successfully!

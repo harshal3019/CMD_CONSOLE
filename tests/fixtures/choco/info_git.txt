@@ -1,0 +1,9 @@
+Chocolatey v2.4.3
+git 2.56.1 [Approved]
+ Title: Git | Published: 30-11-2026
+ Package approved as a trusted package on Nov 30 2026 22:01:37.
+ Number of Downloads: 1234567 | Downloads for this version: 4321
+ Software Site: https://gitforwindows.org/
+ Software License: https://github.com/git-for-windows/git/blob/main/COPYING
+ Summary: Git (for Windows) - Fast, scalable, distributed revision control system
+1 packages found.

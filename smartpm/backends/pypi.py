@@ -1,0 +1,173 @@
+"""PyPI backend: installs with ``uv pip`` when available, else ``python -m pip``.
+
+Registry data (info, versions, facts) comes from the PyPI JSON API, which also
+reports known vulnerabilities per release.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+
+from smartpm.backends.base import Backend
+from smartpm.models import (
+    InstalledPackage,
+    OpResult,
+    OutdatedPackage,
+    PackageFacts,
+    PackageInfo,
+    SearchResult,
+)
+from smartpm.runner import RunResult
+
+PYPI_URL = "https://pypi.org/pypi/{name}/json"
+
+
+def normalize(name: str) -> str:
+    """PEP 503 normalised project name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def parse_pip_list(text: str) -> list[dict]:
+    """Parse ``pip list --format json`` (tolerates warnings before the JSON)."""
+    start = text.find("[")
+    if start < 0:
+        return []
+    try:
+        data = json.loads(text[start:])
+    except json.JSONDecodeError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def info_from_json(data: dict) -> PackageInfo:
+    """Build PackageInfo from a PyPI JSON API document."""
+    info = data.get("info") or {}
+    urls = info.get("project_urls") or {}
+    return PackageInfo(
+        ecosystem="pypi",
+        name=info.get("name") or "",
+        version=info.get("version") or None,
+        publisher=info.get("author") or info.get("maintainer") or None,
+        description=info.get("summary") or None,
+        homepage=info.get("home_page") or urls.get("Homepage") or urls.get("Source") or None,
+        license=(info.get("license") or "").splitlines()[0][:80] if info.get("license") else None,
+        versions=list((data.get("releases") or {}).keys()) or None,
+    )
+
+
+def facts_from_json(data: dict) -> PackageFacts:
+    """Extract safety facts from a PyPI JSON API document."""
+    dates = [
+        f["upload_time_iso_8601"][:10]
+        for files in (data.get("releases") or {}).values()
+        for f in files
+        if f.get("upload_time_iso_8601")
+    ]
+    vulns = [v.get("id") for v in data.get("vulnerabilities") or [] if v.get("id")]
+    info = data.get("info") or {}
+    return PackageFacts(
+        exists=True,
+        latest_version=info.get("version") or None,
+        publisher=info.get("author") or info.get("maintainer") or None,
+        first_release=min(dates) if dates else None,
+        latest_release=max(dates) if dates else None,
+        vulnerabilities=vulns,
+        deprecated=bool(info.get("yanked")) or None,
+    )
+
+
+class PypiBackend(Backend):
+    """Python packages from PyPI."""
+
+    name = "pypi"
+    display = "PyPI (pip/uv)"
+    tool = "python"
+    kind = "library"
+    osv_ecosystem = "PyPI"
+    install_hint = "winget install Python.Python.3.12  (or https://www.python.org/downloads/)"
+
+    def _python(self) -> str | None:
+        """The user's Python (never smartpm's own venv interpreter).
+
+        ``SMARTPM_PYTHON`` overrides. The Windows Store ``python.exe`` alias in
+        ``WindowsApps`` is a stub that opens the Store, so it is skipped.
+        """
+        override = os.environ.get("SMARTPM_PYTHON")
+        if override:
+            return override
+        for cand in ("python", "python3", "py"):
+            path = shutil.which(cand)
+            if path and "windowsapps" not in path.lower():
+                return path
+        return None
+
+    def available(self) -> bool:
+        return self._python() is not None
+
+    def _uv(self) -> bool:
+        return self.runner.which("uv") is not None
+
+    def _pip(self, args: list[str], timeout: float | None = 1800) -> RunResult:
+        python = self._python()
+        if python is None:
+            return RunResult(["python", *args], 127, "", "Python was not found. Fix: " + self.install_hint)
+        if self._uv():
+            return self.runner.run("uv", ["pip", *args, "--python", python], timeout=timeout)
+        return self.runner.run(python, ["-m", "pip", *args, "--disable-pip-version-check"], timeout=timeout)
+
+    def tool_version(self) -> str | None:
+        res = self.runner.run("uv", ["--version"], timeout=30) if self._uv() else self._pip(["--version"], timeout=30)
+        lines = res.stdout.strip().splitlines()
+        return lines[0] if res.ok and lines else None
+
+    def _fetch(self, name: str):
+        return self.http.get_json(PYPI_URL.format(name=normalize(name)))
+
+    def search(self, query: str, limit: int = 20) -> list[SearchResult]:
+        # PyPI has no search API; an exact lookup is the honest answer.
+        info = self.info(query)
+        return [SearchResult("pypi", info.name, info.version, description=info.description)] if info else []
+
+    def info(self, name: str) -> PackageInfo | None:
+        res = self._fetch(name)
+        return info_from_json(res.data) if res.ok and isinstance(res.data, dict) else None
+
+    def facts(self, name: str) -> PackageFacts:
+        res = self._fetch(name)
+        if res.not_found:
+            return PackageFacts(exists=False)
+        if not res.ok or not isinstance(res.data, dict):
+            return PackageFacts()
+        return facts_from_json(res.data)
+
+    def installed(self) -> list[InstalledPackage]:
+        res = self._pip(["list", "--format", "json"], timeout=120)
+        return [InstalledPackage("pypi", p["name"], p.get("version")) for p in parse_pip_list(res.stdout) if p.get("name")]
+
+    def installed_version(self, name: str) -> str | None:
+        key = normalize(name)
+        for p in self.installed():
+            if normalize(p.name) == key:
+                return p.version
+        return None
+
+    def outdated(self) -> list[OutdatedPackage]:
+        res = self._pip(["list", "--outdated", "--format", "json"], timeout=300)
+        return [
+            OutdatedPackage("pypi", p["name"], p.get("version"), p.get("latest_version"))
+            for p in parse_pip_list(res.stdout)
+            if p.get("name")
+        ]
+
+    def install(self, name: str, version: str | None = None) -> OpResult:
+        return self.op_result(self._pip(["install", f"{name}=={version}" if version else name]))
+
+    def uninstall(self, name: str) -> OpResult:
+        args = ["uninstall", name] if self._uv() else ["uninstall", "-y", name]
+        return self.op_result(self._pip(args))
+
+    def upgrade(self, name: str) -> OpResult:
+        return self.op_result(self._pip(["install", "--upgrade", name]))

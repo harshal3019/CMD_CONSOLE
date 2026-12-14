@@ -1,0 +1,4 @@
+curl	8.5.0-2ubuntu10.6	ii 
+git	1:2.43.0-1ubuntu7.3	ii 
+libssl3t64	3.0.13-0ubuntu3.5	ii 
+nano	7.2-2ubuntu0.1	rc 

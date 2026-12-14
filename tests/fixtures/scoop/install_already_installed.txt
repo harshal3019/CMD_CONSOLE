@@ -1,0 +1,2 @@
+WARN  'fd' (10.4.2) is already installed.
+Use 'scoop update fd' to install a new version.

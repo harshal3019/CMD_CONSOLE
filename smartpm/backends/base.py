@@ -1,0 +1,217 @@
+"""The Backend contract every ecosystem implements.
+
+Backends never re-implement an installer or resolver; they translate smartpm
+operations into calls to the native tool and parse its output.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from abc import ABC, abstractmethod
+
+from smartpm.http import Http
+from smartpm.models import (
+    InstalledPackage,
+    OpResult,
+    OutdatedPackage,
+    PackageFacts,
+    PackageInfo,
+    Plan,
+    SearchResult,
+)
+from smartpm.runner import RunResult, Runner
+from smartpm.versions import compare_versions
+
+
+class Backend(ABC):
+    """Base class for an ecosystem backend.
+
+    Subclasses set the class attributes and implement the abstract methods.
+    Optional capabilities (``native_pin``) return ``None`` when unsupported.
+    """
+
+    #: Ecosystem key used in refs, e.g. ``winget`` in ``winget:Git.Git``.
+    name: str = ""
+    #: Human-readable name.
+    display: str = ""
+    #: Executable that must be on PATH.
+    tool: str = ""
+    #: ``sys.platform`` prefixes this backend runs on (empty = everywhere).
+    platforms: tuple[str, ...] = ()
+    #: ``app`` (system software) or ``library`` (language packages).
+    kind: str = "app"
+    #: Command the user should run to get the tool.
+    install_hint: str = ""
+    #: Ecosystem name in the OSV vulnerability database, if covered.
+    osv_ecosystem: str | None = None
+    #: True if installs need an elevated (admin) terminal.
+    needs_admin: bool = False
+    #: True if state changes must run as root on POSIX (apt, dnf, pacman); see run_privileged().
+    needs_root: bool = False
+    #: Scopes this backend supports: ``global`` (user/machine) and ``project`` (current directory).
+    scopes: tuple[str, ...] = ("global",)
+    #: False if the native tool cannot install an arbitrary older version.
+    supports_version_install: bool = True
+    #: Why version installs are unsupported, with the alternative (shown to the user).
+    version_install_hint: str = ""
+
+    def __init__(self, runner: Runner | None = None, http: Http | None = None, scope: str = "global") -> None:
+        self.runner = runner or Runner()
+        self.http = http or Http()
+        self.scope = scope
+
+    @property
+    def project(self) -> bool:
+        """True when operating on the project in the current directory."""
+        return self.scope == "project"
+
+    # ----- environment -------------------------------------------------
+    def supported_platform(self) -> bool:
+        """True if this backend can work on the current OS."""
+        return not self.platforms or sys.platform.startswith(self.platforms)
+
+    def fallback_locations(self) -> list[str]:
+        """Standard install paths of the tool, used when PATH is stale.
+
+        Installers update PATH only for *new* terminals, so a tool installed a
+        minute ago is often missing from the current session's PATH.
+        """
+        return []
+
+    def tool_command(self) -> str | None:
+        """What to pass to the runner: the tool name if on PATH, else a known full path."""
+        if self.runner.which(self.tool) is not None:
+            return self.tool
+        for path in self.fallback_locations():
+            if path and os.path.isfile(path):
+                return path
+        return None
+
+    def on_path(self) -> bool:
+        """True if the tool is found via PATH (False if only via a fallback location)."""
+        return self.runner.which(self.tool) is not None
+
+    def available(self) -> bool:
+        """True if the platform is supported and the native tool is installed."""
+        return self.supported_platform() and self.tool_command() is not None
+
+    def unavailable_reason(self) -> tuple[str, str] | None:
+        """(problem, exact fix) if this backend cannot be used here; None if it can.
+
+        Subclasses override when "the tool exists" is not enough (e.g. dotnet
+        without an SDK).
+        """
+        if not self.supported_platform():
+            return (f"{self.display} is not available on this operating system.", "")
+        if not self.available():
+            return (f"{self.display} ('{self.tool}') is not installed.", self.install_hint)
+        return None
+
+    def run_privileged(self, args: list[str], timeout: float | None = 1800) -> RunResult:
+        """Run the tool as root on POSIX via ``sudo -n`` (never prompts; fails with a hint instead)."""
+        from smartpm.platform import is_admin
+
+        if not self.needs_root or sys.platform == "win32" or is_admin():
+            return self.run(args, timeout=timeout)
+        tool = self.tool_command() or self.tool
+        resolved = self.runner.which(tool)
+        return self.runner.run("sudo", ["-n", resolved[0] if resolved else tool, *args], timeout=timeout)
+
+    def privileged_result(self, res: RunResult, ok_codes: tuple[int, ...] = (0,)) -> OpResult:
+        """OpResult for run_privileged(), turning a sudo password prompt into a fix hint."""
+        result = self.op_result(res, ok_codes)
+        text = res.output.lower()
+        if not result.ok and "sudo" in text and ("password" in text or "a terminal is required" in text):
+            result.message = "Root privileges are required and sudo needs a password."
+            result.hint = "Re-run with sudo, e.g.: sudo smartpm ..."
+            result.needs_admin = True
+        return result
+
+    def tool_version(self) -> str | None:
+        """Version string of the native tool (None if unknown)."""
+        res = self.run(["--version"], timeout=30)
+        if not res.ok:
+            return None
+        first = res.stdout.strip().splitlines()
+        return first[0].strip() if first else None
+
+    def run(self, args: list[str], timeout: float | None = 1800) -> RunResult:
+        """Run the native tool."""
+        return self.runner.run(self.tool_command() or self.tool, args, timeout=timeout)
+
+    def op_result(self, res: RunResult, ok_codes: tuple[int, ...] = (0,)) -> OpResult:
+        """Convert a RunResult into an OpResult."""
+        return OpResult(res.returncode in ok_codes, res.returncode, res.output)
+
+    # ----- queries -----------------------------------------------------
+    @abstractmethod
+    def search(self, query: str, limit: int = 20) -> list[SearchResult]:
+        """Search the registry."""
+
+    @abstractmethod
+    def info(self, name: str) -> PackageInfo | None:
+        """Registry details for ``name`` (None if it does not exist)."""
+
+    def resolve(self, name: str) -> str | None:
+        """Canonical id for ``name`` in this ecosystem (None if not found)."""
+        info = self.info(name)
+        return info.name if info else None
+
+    def facts(self, name: str) -> PackageFacts:
+        """Facts for the safety check. Default: existence only."""
+        info = self.info(name)
+        return PackageFacts(exists=info is not None, publisher=info.publisher if info else None)
+
+    @abstractmethod
+    def installed(self) -> list[InstalledPackage]:
+        """Everything installed through this backend."""
+
+    def installed_version(self, name: str) -> str | None:
+        """Installed version of ``name`` (None if not installed)."""
+        key = name.lower()
+        for pkg in self.installed():
+            if pkg.name.lower() == key:
+                return pkg.version
+        return None
+
+    @abstractmethod
+    def outdated(self) -> list[OutdatedPackage]:
+        """Installed packages that have a newer version."""
+
+    def plan(self, name: str, version: str | None = None) -> Plan:
+        """Decide what installing ``name`` (at ``version``) would do."""
+        current = self.installed_version(name)
+        target = version
+        if target is None:
+            info = self.info(name)
+            target = info.version if info else None
+        if current is None:
+            action = "install"
+        elif target is None or current == target:
+            action = "noop" if version is None or current == target else "reinstall"
+        else:
+            cmp = compare_versions(current, target)
+            action = "upgrade" if cmp < 0 else "downgrade" if cmp > 0 else "noop"
+        return Plan(self.name, name, action, current, target)
+
+    # ----- actions -----------------------------------------------------
+    @abstractmethod
+    def install(self, name: str, version: str | None = None) -> OpResult:
+        """Install ``name``; a specific ``version`` may be a downgrade."""
+
+    @abstractmethod
+    def uninstall(self, name: str) -> OpResult:
+        """Remove ``name``."""
+
+    @abstractmethod
+    def upgrade(self, name: str) -> OpResult:
+        """Upgrade ``name`` to the latest version."""
+
+    def native_pin(self, name: str, version: str | None = None) -> OpResult | None:
+        """Pin in the native tool. None = the tool has no pin feature."""
+        return None
+
+    def native_unpin(self, name: str) -> OpResult | None:
+        """Unpin in the native tool. None = the tool has no pin feature."""
+        return None

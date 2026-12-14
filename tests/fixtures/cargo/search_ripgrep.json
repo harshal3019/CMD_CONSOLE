@@ -1,0 +1,27 @@
+{
+ "crates": [
+  {
+   "name": "ripgrep",
+   "max_version": "16.0.0",
+   "max_stable_version": "16.0.0",
+   "description": "ripgrep is a line-oriented search tool that recursively searches the current\ndirectory for a regex pattern while respecting gitignore rules. ripgrep has\nfirst class support on Windows, macOS and Linux.\n"
+  },
+  {
+   "name": "gist-search",
+   "max_version": "1.3.2",
+   "max_stable_version": "1.3.2",
+   "description": "Indexed code search for Rust - ripgrep-parity regex search over a persisted trigram index, with ranked definition-first results."
+  },
+  {
+   "name": "maxgrep",
+   "max_version": "0.0.0",
+   "max_stable_version": null,
+   "description": "Index-free parallel search engine that picks its scan strategy per pattern and per buffer"
+  }
+ ],
+ "meta": {
+  "total": 887,
+  "next_page": "?q=ripgrep&per_page=3&seek=W2ZhbHNlLDYuMjAwMDAwMywxMywzNDA1NDk4XQ",
+  "prev_page": null
+ }
+}

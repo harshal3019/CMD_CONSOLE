@@ -1,0 +1,13 @@
+{
+ "name": "rake",
+ "version": "13.4.2",
+ "downloads": 1490439222,
+ "authors": "Hiroshi SHIBATA, Eric Hodel, Jim Weirich",
+ "info": "Rake is a Make-like program implemented in Ruby. Tasks and dependencies are\nspecified in standard Ruby syntax.\nRake has the following features:\n  * Rakefiles (rake's version of Makefiles) are completely defined in standard Ruby syntax.\n    No XML files to edit. No quirky Makefile syntax to worry about (is that a tab or a space?)\n  * Users can specify tasks with prerequisites.\n  * Rake supports rule patterns to synthesize implicit tasks.\n  * Flexible FileLists that act like arrays but know about manipulating file names and paths.\n  * Supports parallel execution of tasks.\n",
+ "licenses": [
+  "MIT"
+ ],
+ "homepage_uri": "https://github.com/ruby/rake",
+ "project_uri": "https://rubygems.org/gems/rake",
+ "yanked": false
+}

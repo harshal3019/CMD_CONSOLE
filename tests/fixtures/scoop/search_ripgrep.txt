@@ -1,0 +1,8 @@
+Results from local buckets...
+
+Name    Version Source Binaries   
+----    ------- ------ --------   
+rga     0.10.9  main   ripgrep-all
+ripgrep 16.0.0  main              
+
+

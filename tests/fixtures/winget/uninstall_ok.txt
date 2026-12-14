@@ -1,0 +1,3 @@
+Found Strings [Microsoft.Sysinternals.Strings]
+Starting package uninstall...
+Successfully uninstalled

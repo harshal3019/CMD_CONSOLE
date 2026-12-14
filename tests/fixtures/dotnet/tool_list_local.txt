@@ -1,0 +1,3 @@
+Package Id      Version      Commands       Manifest
+--------------------------------------------------------------------------------------
+dotnet-ef       8.0.11       dotnet-ef      C:\src\app\.config\dotnet-tools.json

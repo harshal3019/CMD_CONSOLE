@@ -1,0 +1,4 @@
+extra/ripgrep 16.0.0-1 [installed]
+    A search tool that combines the usability of ag with the raw speed of grep
+extra/ripgrep-all 0.10.9-1
+    rga: ripgrep, but also search in PDFs, E-Books, Office documents, zip, tar.gz, etc.

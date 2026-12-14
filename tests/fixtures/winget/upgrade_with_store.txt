@@ -1,0 +1,5 @@
+Name                                                         Id                                     Version        Available       Source
+-----------------------------------------------------------------------------------------------------------------------------------------
+Git                                                          Git.Git                                2.47.0.2       2.56.1.2        winget
+App Installer                                                9NBLGGH4NNS1                           1.29.30.0      1.30.310.0      msstore
+2 upgrades available.

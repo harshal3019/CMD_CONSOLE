@@ -1,0 +1,6 @@
+fd-find v10.5.2:
+    fd.exe
+ripgrep v15.1.0:
+    rg.exe
+mytool v0.1.0 (C:\\src\\mytool):
+    mytool.exe

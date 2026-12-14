@@ -1,0 +1,42 @@
+{
+	"$schema": "https://aka.ms/winget-packages.schema.2.0.json",
+	"CreationDate": "2026-12-11T12:50:44.860-00:00",
+	"Sources": [
+		{
+			"Packages": [
+				{
+					"PackageIdentifier": "Docker.DockerDesktop",
+					"Version": "4.101.0"
+				},
+				{
+					"PackageIdentifier": "Git.Git",
+					"Version": "2.47.0.2"
+				},
+				{
+					"PackageIdentifier": "Microsoft.AppInstaller",
+					"Version": "1.30.310.0"
+				},
+				{
+					"PackageIdentifier": "Python.Python.3.13",
+					"Version": "3.13.0"
+				}
+			],
+			"SourceDetails": {
+				"Argument": "https://cdn.winget.microsoft.com/cache",
+				"Identifier": "Microsoft.Winget.Source_8wekyb3d8bbwe",
+				"Name": "winget",
+				"Type": "Microsoft.PreIndexed.Package"
+			}
+		},
+		{
+			"Packages": [],
+			"SourceDetails": {
+				"Argument": "https://storeedgefd.dsx.mp.microsoft.com/v9.0",
+				"Identifier": "StoreEdgeFD",
+				"Name": "msstore",
+				"Type": "Microsoft.Rest"
+			}
+		}
+	],
+	"WinGetVersion": "1.30.310"
+}

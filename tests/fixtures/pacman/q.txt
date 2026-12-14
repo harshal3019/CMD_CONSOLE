@@ -1,0 +1,3 @@
+curl 8.23.0-1
+glibc 2.42+r17+gd7274d718e6f-1
+ripgrep 15.1.0-1

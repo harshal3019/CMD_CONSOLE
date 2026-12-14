@@ -1,0 +1,6 @@
+Uninstalling 'fd' (10.4.2).
+Removing shim 'fd.shim'.
+Removing shim 'fd.exe'.
+Unlinking ~\scoop\apps\fd\current
+Removing older version (10.5.2).
+'fd' was uninstalled.

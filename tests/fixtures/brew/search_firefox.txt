@@ -1,0 +1,6 @@
+==> Formulae
+firefoxpwa
+
+==> Casks
+firefox                    firefox@developer-edition  firefox@nightly
+firefox@beta               firefox@esr

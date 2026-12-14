@@ -1,0 +1,4 @@
+Matched fields: name (exact)
+ ripgrep.x86_64	Line oriented search tool using Rust's regex library
+Matched fields: name, summary
+ rust-ripgrep-devel.noarch	Line-oriented search tool

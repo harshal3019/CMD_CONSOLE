@@ -1,0 +1,15 @@
+The `msstore` source requires that you view the following agreements before using.
+Terms of Transaction: https://aka.ms/microsoft-store-terms-of-transaction
+The source requires the current machine's 2-letter geographic region to be sent to the backend service to function properly (ex. "US").
+
+Name               Id                      Version    Match    Source
+---------------------------------------------------------------------
+Git                Git.Git                 2.56.1.2            winget
+Git                Microsoft.Git           2.56.1.0.1          winget
+OpenCherry Desktop 4nrry.OpenCherryDesktop 0.0.1      Tag: git winget
+DevMate            ADELA.Devmate           0.1.6      Tag: git winget
+git-crypt          AGWA.git-crypt          0.7.0      Tag: git winget
+GitNodes           AndreaBozzo.GitNodes    0.2.0      Tag: git winget
+OffGitx64          Andrea.OffGitx64        1.1        Tag: git winget
+RepoZ              AndreasWascher.RepoZ    5.5        Tag: git winget
+<additional entries truncated due to result limit>

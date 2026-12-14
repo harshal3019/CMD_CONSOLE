@@ -1,0 +1,2 @@
+fd: 10.4.2 (latest version)
+Latest versions for all apps are installed! For more information try 'scoop status'

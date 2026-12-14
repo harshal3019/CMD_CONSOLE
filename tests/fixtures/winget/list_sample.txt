@@ -1,0 +1,6 @@
+Name                                                                   Id                                                                                                             Version              Available       Source
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+App Installer                                                          Microsoft.AppInstaller                                                                                         1.30.310.0                           winget
+Brave                                                                  ARP\User\X64\BraveSoftware Brave-Browser                                                                       159.1.101.63                         
+Composer - PHP Dependency Manager                                      ARP\Machine\X86\{7315AF68-E777-496A-A6A2-4763A98ED35A}_is1                                                     Unknown                              
+Git                                                                    Git.Git                                                                                                        2.47.0.2             2.56.1.2        winget

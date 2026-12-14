@@ -1,0 +1,221 @@
+# smartpm
+
+A Windows-first **universal package manager**: one safe, reversible CLI for apps and libraries
+from every ecosystem. smartpm does not replace winget, Scoop, Chocolatey, pip or npm. It drives
+them with the same commands, checks every package before it is installed, and records every change
+so it can be undone.
+
+| Idea | What it means |
+|---|---|
+| Universal | `smartpm install git npm:typescript pip:requests@2.31.0` works the same for every ecosystem |
+| Safe | ALLOW / CAUTION / BLOCK check before every install (non-existent/hallucinated names, typosquats, known-malicious and vulnerable versions) |
+| Reversible | history with from/to versions, `rollback`, pins, machine snapshots |
+| Smart | `recommend <task>` ranks verified options for *this* machine |
+| Scriptable | `--json` on every command, `--yes` for unattended runs, meaningful exit codes |
+
+## Status
+
+**Phase 2 (more ecosystems) complete.** 17 backends:
+
+| Kind | Backends |
+|---|---|
+| Windows apps | winget, Microsoft Store (`msstore`), Scoop, Chocolatey |
+| Linux / macOS apps | apt, dnf, pacman, Homebrew |
+| Languages & tools | PyPI (uv/pip), npm, Composer, cargo, dotnet tool, PowerShell Gallery, go, RubyGems, conda |
+
+| Manager | Live-tested on Windows 11 (2026-12-11) |
+|---|---|
+| winget 1.30 | doctor, search, info, check, install, list, outdated, pin/unpin, upgrade, uninstall, rollback, snapshot |
+| Scoop 0.6.0 | all of the above **plus downgrade** (`scoop:fd@10.4.2`), upgrade back out of a version lock, `upgrade --all` |
+| PyPI / npm | doctor, search, info, check, list, outdated (installs covered by tests) |
+| Chocolatey | not installed on the test machine; parsers tested against documented-format fixtures |
+| Composer 2.8 | live captures (global + project) |
+| PowerShell Gallery | live: doctor, search, info, check (incl. typos), list, outdated on Windows PowerShell 5.1 / PowerShellGet 1.0.0.1 |
+| Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
+| apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
+
+The roadmap is below.
+
+## Install (development)
+
+```powershell
+git clone <this repo>; cd smartpm
+python -m pip install -e ".[dev]"
+python -m pytest
+smartpm doctor
+```
+
+Requires Python 3.10+. Runtime dependencies: `typer`, `rich`, `httpx`.
+
+## Package references
+
+```
+[ecosystem:]name[@version]
+```
+
+| Prefix | Ecosystem | Example |
+|---|---|---|
+| `winget:` / `wg:` | winget (community source) | `winget:Git.Git` |
+| `scoop:` | Scoop (per-user, no admin) | `scoop:extras/vscode` |
+| `choco:` | Chocolatey (needs elevated terminal) | `choco:nodejs-lts@20.10.0` |
+| `pip:` / `pypi:` / `py:` | PyPI via `uv pip` if installed, else `python -m pip` | `pip:requests@2.31.0` |
+| `npm:` / `node:` | global npm packages | `npm:@types/node@20.1.0` |
+| `msstore:` / `store:` | Microsoft Store via winget (latest version only) | `msstore:9NBLGGH4NNS1` |
+| `composer:` / `php:` | Composer (global, or `--project`) | `composer:monolog/monolog@3.5.0` |
+| `cargo:` / `rust:` | `cargo install` binaries from crates.io | `cargo:ripgrep` |
+| `dotnet:` | .NET tools (global, or `--project` tool manifest) | `dotnet:dotnet-ef@8.0.0` |
+| `psgallery:` / `ps:` / `pwsh:` | PowerShell Gallery modules (current user) | `ps:PSReadLine@2.3.4` |
+| `go:` | `go install` binaries | `go:golang.org/x/tools/gopls@v0.16.0` |
+| `gem:` / `ruby:` | RubyGems | `gem:rake@13.2.1` |
+| `conda:` / `mamba:` | conda (active environment) | `conda:numpy@2.1.0` |
+| `apt:` / `dnf:` / `pacman:` | Linux system packages (via `sudo -n`) | `apt:git@1:2.43.0-1ubuntu7` |
+| `brew:` | Homebrew formulae and casks; `@` belongs to the name, no version installs | `brew:python@3.12` |
+
+A bare name (`smartpm install git`) is resolved by app managers in order: **winget, Scoop,
+Chocolatey** on Windows, **apt, dnf, pacman, Homebrew** on Linux and **Homebrew** on macOS.
+winget matches the exact id first, then the moniker (`git` → `Git.Git`). The Store is only used
+with an explicit `msstore:` prefix.
+
+Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `smartpm doctor` | Which managers are available, their versions, and the exact command to install missing ones |
+| `smartpm search <q> [-e eco]` | Search all available ecosystems |
+| `smartpm info <ref>` | Registry details, installed version, available versions |
+| `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK) |
+| `smartpm install <ref>... [--dry-run] [--force]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
+| `smartpm uninstall <ref>...` | Remove |
+| `smartpm upgrade <ref>... \| --all [-e eco]` | Upgrade; pinned packages are skipped |
+| `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
+| `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
+| `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
+| `smartpm snapshot save\|list\|diff <name>` | Record the whole machine; compare later |
+| `smartpm recommend "<task>"` | Ranked verified options from the catalog |
+
+`--project` / `-p` on `install`, `uninstall`, `upgrade`, `info`, `check`, `list` and `outdated`
+acts on the project in the current directory (Composer's `composer.json`, the dotnet tool
+manifest) instead of the user/machine. History records the scope, so `rollback` undoes it in the
+same place.
+
+Global options: `--json` (machine-readable output), `--yes` / `-y` (answer yes, required for
+prompts when not running in a terminal), `--version`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | failed |
+| 2 | blocked by the safety check or a pin |
+| 3 | partial (some packages succeeded, some failed) |
+
+## Safety check
+
+Facts come from the registry (PyPI JSON API, npm registry, `winget show`, `scoop info`, `choco info`)
+plus [OSV](https://osv.dev) for PyPI/npm. OSV is queried for the version that will **actually** be
+installed (the requested or latest version), so old advisories do not taint the current release.
+
+| Signal | Verdict |
+|---|---|
+| Package does not exist (typo / hallucinated name) | **BLOCK** |
+| Known-malicious advisory (`MAL-*`) | **BLOCK** |
+| Name within 1-2 edits of a popular package **and** new (<30 days) or rarely downloaded | **BLOCK** |
+| Name close to a popular package (established) | CAUTION |
+| Known vulnerabilities for the target version | CAUTION |
+| First published < 30 days ago, < 500 weekly downloads, deprecated/yanked | CAUTION |
+| Registry unreachable | CAUTION ("unknown", never assumed safe) |
+
+BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`).
+
+## Architecture
+
+```
+smartpm/
+  cli.py            Typer commands. No ecosystem-specific code.
+  engine.py         All state changes: resolve -> safety -> pin check -> backend -> history.
+  backends/
+    base.py         The Backend contract (search, info, resolve, plan, facts, installed,
+                    installed_version, outdated, install, uninstall, upgrade, native_pin/unpin).
+    tables.py       Fixed-width table parser (dash-group or header columns, CJK widths,
+                    truncation "…", footers, localised headers via positional fallback).
+    winget.py msstore.py scoop.py choco.py            Windows apps
+    apt.py dnf.py pacman.py brew.py                   Linux/macOS apps (root via sudo -n)
+    pypi.py npm.py composer.py cargo.py dotnet.py     languages and tools
+    psgallery.py go.py gem.py conda.py
+    __init__.py     Registry of backends + default app order.
+  runner.py         Runs native tools: .cmd/.ps1 shims, encoding detection (UTF-8/UTF-16/OEM/ANSI),
+                    strips \r spinners, progress bars and ANSI codes.
+  safety.py         Verdict logic (pure) + fact collection.
+  db.py             SQLite: history, pins, snapshots (%LOCALAPPDATA%\smartpm\smartpm.db).
+  spec.py           Ref parsing + ecosystem aliases. Rejects shell metacharacters.
+  recommend.py      Catalog-based ranking with explainable score breakdown.
+  data/catalog.json Task -> package ids. Every id verified against its registry.
+  data/popular.json Typosquat reference names.
+```
+
+Rules: each ecosystem is a `Backend` subclass registered in `backends/__init__.py`. Installers and
+resolvers are never re-implemented. smartpm delegates to the native tool. Machine-readable output
+(`winget export`, `scoop export`, `--limit-output`, `--json`) is preferred over tables. Unknown data is
+`None`, never guessed.
+
+Set `SMARTPM_HOME` to relocate the state directory, and `SMARTPM_PYTHON` to choose which Python
+PyPI packages go into (by default the first `python`/`python3`/`py` on PATH, skipping the Windows Store alias).
+
+## Windows behaviour you should know
+
+smartpm handles these automatically; this is what you will see.
+
+| Situation | What smartpm does |
+|---|---|
+| A manager was just installed and is not on this terminal's PATH yet | Finds it in its standard location (`~\scoop\shims`, `%ProgramData%\chocolatey\bin`); `doctor` shows `ok (PATH)` |
+| winget download fails with `0x80072F19` / `0x80092013` | Your network blocks certificate-revocation (CRL/OCSP) checks for the download host (often GitHub). smartpm explains this and suggests another manager |
+| winget portable install changes PATH | Shows *Note: open a new terminal* |
+| `scoop install app@old` when that version's folder still exists | Scoop prints "already installed" and does nothing; smartpm runs `scoop reset app@old` |
+| `scoop:app@x` installs are version-locked (`scoop status`/`update` ignore them) | `outdated` still lists them; `upgrade` uses `scoop update app --force` |
+| A native tool exits 0 but the version did not change | Recorded as **failed**; smartpm always re-reads the installed version |
+| Chocolatey without admin | Refuses before running, with the exact command for an elevated terminal |
+| Upgrade with nothing to do | Shown as `skip`, not written to history (so `rollback` stays meaningful) |
+| winget fails with `0x8A15005E` on `msstore:` | Your network inspects TLS and winget pins the Store certificate. Shown as *unknown* (CAUTION), never "does not exist", with the fix (exempt `storeedgefd.dsx.mp.microsoft.com`, or admin: `winget settings --enable BypassCertificatePinningForMicrosoftStore`) |
+| PowerShell Gallery on stock Windows PowerShell 5.1 | PowerShellGet 1.x needs the NuGet provider and cannot prompt non-interactively; smartpm prints the exact `Install-PackageProvider` command instead of bootstrapping silently. `pwsh` is used when installed, and PSResourceGet when present |
+| `name@version` on the Store or Homebrew | Refused before any prompt, with the alternative |
+
+`smartpm rollback` always prints what it will do (`Undo #5 [...] by running: install scoop:fd@10.4.2`)
+before asking.
+
+## Troubleshooting / reporting parser bugs
+
+Set `SMARTPM_CAPTURE_DIR` to save the raw bytes, argv and exit code of every native command:
+
+```powershell
+$env:SMARTPM_CAPTURE_DIR = "$env:TEMP\smartpm-capture"
+smartpm outdated
+```
+
+Attach those files to a bug report; they become test fixtures.
+
+## Tests
+
+```powershell
+python -m pytest
+$env:SMARTPM_TEST_PLATFORM = "linux"; python -m pytest   # emulate the ubuntu CI leg on Windows
+```
+
+The suite runs fully offline and never touches a real package manager. Native-tool parsers are
+tested against fixtures in `tests/fixtures/` (real winget and Scoop captures from live
+install/upgrade/downgrade/uninstall runs, plus documented-format fixtures for Chocolatey/pip/npm;
+see `tests/fixtures/README.md`). Fixtures are byte-exact (`.gitattributes` disables line-ending
+conversion).
+
+CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-latest with Python 3.10 and 3.12.
+
+## Roadmap
+
+1. ~~**Windows hardening**~~ (done; open item: live Chocolatey run + real fixtures).
+2. ~~**More ecosystems**~~ (done; open items: live runs where the tools are missing, `check` without the native tool installed, pins per project scope).
+3. **direct backend:** GitHub releases / URLs with checksum verification, side-by-side versions, shims.
+4. **Sysadmin:** `apply`/`export` declarative setup, policy files, audit log, full unattended mode.
+5. **Smart layer:** larger catalog, cached LLM answers, `why`, duplicate detection.
+6. **Polish:** completion, self-update, PyPI + winget packaging.

@@ -1,0 +1,98 @@
+{
+  "_comment": "Task -> verified package ids. Every id was checked against its registry (winget show, scoop info, community.chocolatey.org, pypi.org, registry.npmjs.org) on 2026-12-11. Never add an id without checking it.",
+  "tasks": {
+    "version control": {
+      "keywords": ["git", "vcs", "source control", "version control"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "Git.Git", "why": "Official Git for Windows"},
+        {"ecosystem": "scoop", "id": "git", "why": "Portable Git, no admin"},
+        {"ecosystem": "chocolatey", "id": "git", "why": "Git for Windows via Chocolatey"}
+      ]
+    },
+    "code editor": {
+      "keywords": ["editor", "ide", "vscode", "code editor", "text editor"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "Microsoft.VisualStudioCode", "why": "Popular extensible editor"},
+        {"ecosystem": "chocolatey", "id": "vscode", "why": "VS Code via Chocolatey"},
+        {"ecosystem": "winget", "id": "Notepad++.Notepad++", "why": "Lightweight native editor"}
+      ]
+    },
+    "javascript runtime": {
+      "keywords": ["node", "nodejs", "javascript", "js runtime", "npm"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "OpenJS.NodeJS.LTS", "why": "Node.js LTS"},
+        {"ecosystem": "scoop", "id": "nodejs-lts", "why": "Node.js LTS, per-user"},
+        {"ecosystem": "chocolatey", "id": "nodejs-lts", "why": "Node.js LTS via Chocolatey"}
+      ]
+    },
+    "python": {
+      "keywords": ["python", "python3", "interpreter"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "Python.Python.3.12", "why": "Official CPython 3.12"},
+        {"ecosystem": "scoop", "id": "python", "why": "Latest CPython, per-user"},
+        {"ecosystem": "chocolatey", "id": "python", "why": "CPython via Chocolatey"}
+      ]
+    },
+    "archive tool": {
+      "keywords": ["zip", "7z", "archive", "unzip", "compression"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "7zip.7zip", "why": "7-Zip"},
+        {"ecosystem": "scoop", "id": "7zip", "why": "7-Zip, per-user"},
+        {"ecosystem": "chocolatey", "id": "7zip", "why": "7-Zip via Chocolatey"}
+      ]
+    },
+    "text search": {
+      "keywords": ["grep", "search text", "ripgrep", "find in files"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "BurntSushi.ripgrep.MSVC", "why": "ripgrep, very fast grep"},
+        {"ecosystem": "scoop", "id": "ripgrep", "why": "ripgrep, per-user"},
+        {"ecosystem": "chocolatey", "id": "ripgrep", "why": "ripgrep via Chocolatey"}
+      ]
+    },
+    "file finder": {
+      "keywords": ["find files", "fd", "file search"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "sharkdp.fd", "why": "fd, fast find alternative"},
+        {"ecosystem": "scoop", "id": "fd", "why": "fd, per-user"},
+        {"ecosystem": "chocolatey", "id": "fd", "why": "fd via Chocolatey"}
+      ]
+    },
+    "containers": {
+      "keywords": ["docker", "containers", "container"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "Docker.DockerDesktop", "why": "Docker Desktop"},
+        {"ecosystem": "chocolatey", "id": "docker-desktop", "why": "Docker Desktop via Chocolatey"}
+      ]
+    },
+    "terminal": {
+      "keywords": ["terminal", "shell", "console", "powershell"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "Microsoft.WindowsTerminal", "why": "Windows Terminal"},
+        {"ecosystem": "winget", "id": "Microsoft.PowerShell", "why": "PowerShell 7"},
+        {"ecosystem": "scoop", "id": "pwsh", "why": "PowerShell 7, per-user"},
+        {"ecosystem": "chocolatey", "id": "powershell-core", "why": "PowerShell 7 via Chocolatey"}
+      ]
+    },
+    "github cli": {
+      "keywords": ["github", "gh", "pull requests"],
+      "candidates": [
+        {"ecosystem": "winget", "id": "GitHub.cli", "why": "Official GitHub CLI"},
+        {"ecosystem": "scoop", "id": "gh", "why": "GitHub CLI, per-user"},
+        {"ecosystem": "chocolatey", "id": "gh", "why": "GitHub CLI via Chocolatey"}
+      ]
+    },
+    "http client python": {
+      "keywords": ["http", "requests", "http client", "rest client python"],
+      "candidates": [
+        {"ecosystem": "pypi", "id": "httpx", "why": "Modern sync/async HTTP client"},
+        {"ecosystem": "pypi", "id": "requests", "why": "The classic HTTP library"}
+      ]
+    },
+    "typescript": {
+      "keywords": ["typescript", "tsc"],
+      "candidates": [
+        {"ecosystem": "npm", "id": "typescript", "why": "TypeScript compiler"}
+      ]
+    }
+  }
+}

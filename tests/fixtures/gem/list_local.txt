@@ -1,0 +1,6 @@
+
+*** LOCAL GEMS ***
+
+bundler (default: 2.5.22)
+nokogiri (1.19.7 x64-mingw-ucrt)
+rake (13.4.2, 13.3.1)

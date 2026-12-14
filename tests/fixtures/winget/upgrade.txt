@@ -1,0 +1,20 @@
+Name                                                         Id                                     Version        Available       Source
+-----------------------------------------------------------------------------------------------------------------------------------------
+DBeaver 26.0.5 (current user)                                DBeaver.DBeaver.Community              26.0.5         26.3.0          winget
+Docker Desktop                                               Docker.DockerDesktop                   4.101.0        4.102.0         winget
+Git                                                          Git.Git                                2.47.0.2       2.56.1.2        winget
+Microsoft .NET Runtime - 10.0.15 (x64)                       Microsoft.DotNet.Runtime.10            10.0.15        10.0.16         winget
+Microsoft ASP.NET Core Runtime - 10.0.15 (x64)               Microsoft.DotNet.AspNetCore.10         10.0.15        10.0.16         winget
+Microsoft Visual C++ 2013 Redistributable (x86) - 12.0.30501 Microsoft.VCRedist.2013.x86            12.0.30501.0   12.0.40664.0    winget
+Microsoft Windows Desktop Runtime 10.0.15 (x64)              Microsoft.DotNet.DesktopRuntime.10     10.0.15        10.0.16         winget
+MongoDB 8.0.38 2008R2Plus SSL (64 bit)                       MongoDB.Server                         8.0.38         9.0.9           winget
+MongoDB Compass                                              MongoDB.Compass.Full                   1.46.11        1.53.4.0        winget
+Node.js                                                      OpenJS.NodeJS.22                       22.23.5        22.24.0         winget
+Outlook for Windows                                          Microsoft.Outlook                      1.2026.720.100 1.2026.1026.100 winget
+PostgreSQL 17                                                PostgreSQL.PostgreSQL.17               17.12-2        17.12-3         winget
+Python 3.13.0 (64-bit)                                       Python.Python.3.13                     3.13.0         3.13.17         winget
+Python Launcher                                              Python.Launcher                        3.13.0         3.15.2          winget
+Revo Uninstaller 2.7.2                                       RevoUninstaller.RevoUninstaller        2.7.2          2.7.5           winget
+Veeam Agent for Microsoft Windows                            Veeam.VeeamAgent                       13.1.2.812     13.2.0.151      winget
+Windows 11 Installation Assistant                            Microsoft.WindowsInstallationAssistant 1.4.19041.5003 1.4.19041.7779  winget
+17 upgrades available.

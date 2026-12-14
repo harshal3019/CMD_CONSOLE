@@ -1,0 +1,4 @@
+{"info": {"name": "requests", "version": "2.32.3", "summary": "Python HTTP for Humans.", "author": "Kenneth Reitz",
+ "home_page": "https://requests.readthedocs.io", "license": "Apache-2.0", "project_urls": {}},
+ "releases": {"2.31.0": [{"upload_time_iso_8601": "2023-05-22T15:12:44Z"}], "2.32.3": [{"upload_time_iso_8601": "2024-05-29T15:37:47Z"}], "0.2.0": [{"upload_time_iso_8601": "2011-02-14T00:00:00Z"}]},
+ "vulnerabilities": [{"id": "GHSA-9wx4-h78v-vm56"}]}

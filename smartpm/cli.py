@@ -40,6 +40,9 @@ snapshot_app = typer.Typer(help="Save and compare machine snapshots.", no_args_i
 app.add_typer(snapshot_app, name="snapshot")
 policy_app = typer.Typer(help="Show the organisation policy smartpm enforces.", no_args_is_help=True)
 app.add_typer(policy_app, name="policy")
+bundle_app = typer.Typer(help="Offline installs: download a setup file's packages into a folder, install them without internet.",
+                         no_args_is_help=True)
+app.add_typer(bundle_app, name="bundle")
 
 console = Console(highlight=False, soft_wrap=False)
 err_console = Console(stderr=True, highlight=False)
@@ -842,6 +845,111 @@ def sbom_cmd(
         sys.stdout.write(text + "\n")
 
 
+@app.command("clean")
+@handle_errors
+def clean_cmd(
+    caches: bool = typer.Option(False, "--caches", help="Only package-manager download caches."),
+    orphans: bool = typer.Option(False, "--orphans", help="Only unused dependencies (apt, dnf, pacman, Homebrew)."),
+    duplicates: bool = typer.Option(False, "--duplicates", help="Only software installed through two managers."),
+    keep: Optional[str] = typer.Option(None, "--keep", help="For duplicates: the manager whose copy stays; the other copies are removed."),
+    eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Only these managers (\"smartpm\" = smartpm's own downloads)."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be cleaned only."),
+) -> None:
+    """Show and remove package-manager caches, unused dependencies, and duplicate software."""
+    from smartpm import clean, disk
+    from smartpm.spec import canonical_ecosystem
+
+    kinds = tuple(k for k, on in (("caches", caches), ("orphans", orphans), ("duplicates", duplicates)) if on) or clean.KINDS
+    keep_eco = canonical_ecosystem(keep) if keep else None
+    engine = engine_factory()
+    wanted = [e if e == "smartpm" else canonical_ecosystem(e) for e in eco] if eco else None
+    notify = None if STATE["json"] else (lambda m: console.print(m, markup=False, style="dim"))
+    report = clean.scan(engine, kinds, wanted, keep_eco, notify)
+    removing = [d for d in report.duplicates if d.remove]
+    todo = [c for c in report.caches if c.command and c.size] + report.orphans + removing
+    if not STATE["json"]:
+        if "caches" in kinds:
+            table = make_table("Cache", "Where", "Size", "Cleaned with")
+            for c in report.caches:
+                table.add_row(c.ecosystem, c.path or "-", disk.human(c.size), c.command or "(not cleanable by smartpm)")
+            console.print(table)
+            console.print(f"Reclaimable: {disk.human(report.reclaimable)}", markup=False)
+        if "orphans" in kinds:
+            if report.orphans:
+                console.print("Unused dependencies: " + ", ".join(f"{o.ecosystem}:{o.name}" for o in report.orphans), markup=False)
+            else:
+                console.print("Unused dependencies: none found.", markup=False)
+            if report.orphans_unknown:
+                console.print(f"  (not available for {', '.join(report.orphans_unknown)}: those managers do not track why a package was installed)",
+                              markup=False, style="dim")
+        if "duplicates" in kinds:
+            if report.duplicates:
+                table = make_table("Software", "Copy", "Version", "Action")
+                for d in report.duplicates:
+                    table.add_row(d.software, f"{d.ecosystem}:{d.name}", d.version or "-", "remove" if d.remove else "keep")
+                console.print(table)
+                if keep_eco is None:
+                    console.print("Duplicates are only listed. Choose the copy to keep: smartpm clean --duplicates --keep <manager>",
+                                  markup=False, style="dim")
+            else:
+                console.print("Duplicates: none.", markup=False)
+    results: list = []
+    if todo and not dry_run:
+        what = []
+        if any(c in todo for c in report.caches):
+            what.append(f"empty {sum(1 for c in report.caches if c in todo)} cache(s) ({disk.human(report.reclaimable)})")
+        if report.orphans or removing:
+            what.append(f"remove {len(report.orphans) + len(removing)} package(s)")
+        if confirm(" and ".join(what).capitalize() + "?"):
+            results = clean.run(engine, report, kinds, notify)
+            if not STATE["json"]:
+                for o in results:
+                    print_outcome(o)
+        elif not STATE["json"]:
+            console.print("Nothing cleaned.", markup=False)
+    elif not STATE["json"]:
+        console.print("Dry run: nothing changed." if dry_run else "Nothing to clean.", markup=False)
+    if STATE["json"]:
+        emit_json({"caches": report.caches, "reclaimable": report.reclaimable, "orphans": report.orphans,
+                   "orphans_unknown": report.orphans_unknown, "duplicates": report.duplicates, "results": results, "dry_run": dry_run})
+    raise typer.Exit(outcomes_exit(results) if results else 0)
+
+
+@app.command("serve")
+@handle_errors
+def serve_cmd(
+    port: int = typer.Option(8765, "--port", min=0, max=65535, help="Port on 127.0.0.1 (0 = any free port)."),
+    show_token: bool = typer.Option(False, "--show-token", help="Print the API token and exit."),
+    new_token: bool = typer.Option(False, "--new-token", help="Replace the API token (old clients stop working)."),
+) -> None:
+    """Local HTTP/JSON API for voice assistants: recommend, check, plan, confirm (127.0.0.1 + bearer token)."""
+    from smartpm import serve
+
+    token = serve.get_token(renew=new_token)
+    if show_token:
+        if STATE["json"]:
+            emit_json({"token": token, "file": str(serve.token_path())})
+        else:
+            sys.stdout.write(token + "\n")
+        return
+    api = serve.Api(engine_factory)
+    server = serve.make_server(api, token, port)
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    if STATE["json"]:
+        emit_json({"url": url, "token_file": str(serve.token_path())})
+        sys.stdout.flush()
+    else:
+        console.print(f"smartpm API on {url}  (token: smartpm serve --show-token; Ctrl+C stops)", markup=False)
+        if new_token:
+            console.print("A new token was created; update your clients.", markup=False, style="yellow")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
 COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")
 
 
@@ -901,6 +1009,67 @@ def self_update_cmd(check: bool = typer.Option(False, "--check", help="Only repo
     if not res.ok:
         raise SmartpmError(f"Self-update failed (exit {res.returncode}).",
                            hint=f"Run it yourself: {' '.join(method.command)}")
+
+
+@bundle_app.command("create")
+@handle_errors
+def bundle_create(
+    file: str = typer.Argument(..., help="Setup file (YAML or JSON), local path or https URL."),
+    folder: str = typer.Argument(..., help="New, empty folder to fill (e.g. a USB drive or a share)."),
+    force: bool = typer.Option(False, "--force", help="Include packages the safety check BLOCKs (never policy refusals)."),
+    cooldown: Optional[int] = COOLDOWN_OPT,
+) -> None:
+    """Download everything a setup file installs on this OS (with dependencies) into FOLDER."""
+    from pathlib import Path
+
+    from smartpm import bundle
+
+    engine = supply_options(engine_factory(), cooldown, False)
+    setup = setupfile.parse_setup(_read_setup(file))
+    notify = None if STATE["json"] else (lambda m: console.print(m, markup=False, style="dim"))
+    result = bundle.create(engine, setup, Path(folder), force=force, notify=notify)
+    if STATE["json"]:
+        emit_json({"folder": str(result.folder.resolve()), "items": result.items, "skipped": result.skipped,
+                   "files": result.files, "bytes": result.size})
+    else:
+        table = make_table("Package", "Version", "Files in")
+        for it in result.items:
+            table.add_row(f"{it.ecosystem}:{it.name}", it.version or "-", it.folder)
+        console.print(table)
+        for sk in result.skipped:
+            console.print(f"skipped {sk['ref']}: {sk['reason']}", markup=False, style="yellow")
+        console.print(f"Bundle ready: {len(result.items)} package(s), {result.files} files, {result.size / 1048576:.1f} MB in {folder}. "
+                      f"On the offline machine: smartpm bundle install {folder}", markup=False)
+    raise typer.Exit(0 if not result.skipped else EXIT_PARTIAL if result.items else EXIT_FAILED)
+
+
+@bundle_app.command("install")
+@handle_errors
+def bundle_install(
+    folder: str = typer.Argument(..., help="A folder made by `smartpm bundle create`."),
+    any_platform: bool = typer.Option(False, "--any-platform", help="Install even if the bundle was made for another OS/CPU."),
+    allow_scripts: bool = SCRIPTS_OPT,
+) -> None:
+    """Install a bundle without internet (files are checked against bundle.json first)."""
+    from pathlib import Path
+
+    from smartpm import bundle
+
+    engine = supply_options(engine_factory(), None, allow_scripts)
+    data = bundle.load(Path(folder))
+    names = ", ".join(f"{i['ecosystem']}:{i['name']}" for i in data.get("items") or [])
+    if not names:
+        raise SmartpmError("The bundle contains no packages.")
+    if not confirm(f"Install {names}?"):
+        raise typer.Exit(EXIT_FAILED)
+    notify = None if STATE["json"] else (lambda m: console.print(m, markup=False, style="dim"))
+    outcomes = bundle.install(engine, Path(folder), force_platform=any_platform, notify=notify)
+    if STATE["json"]:
+        emit_json({"results": outcomes})
+    else:
+        for o in outcomes:
+            print_outcome(o)
+    raise typer.Exit(outcomes_exit(outcomes))
 
 
 @snapshot_app.command("save")

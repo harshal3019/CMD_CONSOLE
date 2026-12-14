@@ -10,17 +10,20 @@ import json
 import os
 import re
 import shutil
+from pathlib import Path
 
 from smartpm import accel
 from smartpm.backends.base import Backend
 from smartpm.models import (
     InstalledPackage,
+    CacheInfo,
     OpResult,
     OutdatedPackage,
     PackageFacts,
     PackageInfo,
     SearchResult,
 )
+from smartpm.disk import dir_size
 from smartpm.paths import data_dir
 from smartpm.runner import RunResult
 
@@ -270,9 +273,46 @@ class PypiBackend(Backend):
     def install(self, name: str, version: str | None = None) -> OpResult:
         return self.op_result(self._pip(self._install_args(name, version)))
 
+    # ----- offline bundles -----------------------------------------------------
+    def bundle_fetch(self, name: str, version: str, dest: Path) -> dict | OpResult:
+        """Download ``name==version`` and every dependency (wheels/sdists for this Python) into ``dest``."""
+        python = self._python()
+        if python is None:
+            return OpResult(False, 127, "Python was not found.", hint=self.install_hint)
+        dest.mkdir(parents=True, exist_ok=True)
+        args = self._install_args(name, version)[1:]  # same spec and GPU index as a real install
+        res = self.runner.run(python, ["-m", "pip", "download", *args, "-d", str(dest), "--disable-pip-version-check"], timeout=3600)
+        if not res.ok:
+            hint = f"{python} -m ensurepip" if "No module named pip" in res.stderr else None
+            tail = (res.stderr.strip() or res.stdout.strip()).splitlines()
+            return OpResult(False, res.returncode, tail[-1] if tail else "pip download failed.", hint=hint)
+        target = self._target_python()
+        return {"spec": args, "python": target[0] if target else None, "platform": target[1] if target else None}
+
+    def install_bundled(self, record: dict, folder: Path, name: str, version: str) -> OpResult:
+        """Install from the bundle's wheel folder only (``--no-index``)."""
+        spec = [a for a in record.get("spec") or [f"{name}=={version}"] if not a.startswith("--index-url") and "download.pytorch.org" not in a]
+        return self.op_result(self._pip(["install", "--no-index", "--find-links", str(folder), *spec]))
+
     def uninstall(self, name: str) -> OpResult:
         args = ["uninstall", name] if self._uv() else ["uninstall", "-y", name]
         return self.op_result(self._pip(args))
 
     def upgrade(self, name: str) -> OpResult:
         return self.op_result(self._pip(self._install_args(name, None, upgrade=True)))
+
+    def cache_info(self) -> CacheInfo | None:
+        if self._uv():
+            res = self.runner.run("uv", ["cache", "dir"], timeout=60)
+            cmd = "uv cache clean"
+        else:
+            res = self._pip(["cache", "dir"], timeout=60)
+            cmd = "pip cache purge"
+        path = res.stdout.strip().splitlines()[-1].strip() if res.ok and res.stdout.strip() else None
+        return CacheInfo(self.name, path, dir_size(path), cmd)
+
+    def clean_cache(self) -> OpResult:
+        if self._uv():
+            return self.op_result(self.runner.run("uv", ["cache", "clean"], timeout=1800))
+        return self.op_result(self._pip(["cache", "purge"], timeout=1800))
+

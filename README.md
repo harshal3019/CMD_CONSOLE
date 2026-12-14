@@ -19,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**Phases 1-6 complete; Phase 7 (differentiators) in progress**: batches A (`setup`, hardware-aware installs) and B (supply-chain safety, SBOM, `upgrade --explain`) done. 19 backends:
+**All seven phases complete** (latest: Phase 7, differentiators: `setup`, hardware-aware installs, supply-chain safety, SBOM, `upgrade --explain`, offline bundles, `clean`, `serve`). 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -41,6 +41,7 @@ so it can be undone.
 | Smart layer | live (2026-12-14): `why` on PyPI (idna: NOT SAFE, needed by requests; requests: SAFE) and winget (UNKNOWN), `recommend --explain-score`, `duplicates`; all 159 catalog/equivalents ids confirmed by `tools/verify_data.py`. The Claude path is tested with recorded API replies only (no API key on the test machine) |
 | Packaging | live (2026-12-14): wheel + sdist build and pass `twine check --strict`; the wheel installs in a clean venv and runs; the PyInstaller `smartpm.exe` (18 MB, no Python needed) runs doctor/recommend/check/completion; the generated winget manifest passes `winget validate`; PowerShell tab completion works (`TabExpansion2`). Not yet published |
 | `setup` / hardware | live (2026-12-14), isolated sandbox: `setup` on a repo with `.nvmrc`, `package.json`, `requirements.txt` and a Dockerfile installed uv and fnm (from GitHub releases), Python 3.12 and Node 20, ran `npm install` under Node 20 and filled `.venv`; the second run did nothing. `smartpm hardware` read the AMD Radeon iGPU; `install gh:ggml-org/llama.cpp` picked the Vulkan build for it and `llama-cli --version` ran; `install pip:torch --dry-run` chose the CPU build with a warning. NVIDIA/CUDA, ROCm and Apple paths are tested with recorded outputs only |
+| Bundles / clean / serve | live (2026-12-14), sandbox: `bundle create` of a setup file (pinned PyPI package + its dependencies, npm package, `gh:junegunn/fzf@0.74.5`; winget entry listed as skipped) and `bundle install` into a fresh venv, npm prefix and smartpm home **with the network blocked** installed all four, applied the pin, and fzf ran. `clean --dry-run` measured the pip, npm, Composer and Scoop caches (5 GB); a sandboxed `clean --caches -e pypi` emptied a pip cache through `pip cache purge` and recorded it. `serve`: health, 401 without/with a wrong token, 403 for a foreign Host, check, plan (a made-up package refused), confirm installed the package, a replayed plan_id got 404 |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
 | apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
 
@@ -124,6 +125,9 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N]` | Upgrade; pinned packages are skipped |
 | `smartpm upgrade <ref>... --explain` | Release notes, breaking changes and affected project files (Claude summary when configured), then asks before upgrading |
 | `smartpm sbom [file] [-e eco] [--licenses]` | Everything installed, all ecosystems, as a CycloneDX 1.6 JSON SBOM |
+| `smartpm bundle create <setup> <folder>` / `bundle install <folder>` | Download a setup file's packages (with dependencies) into a folder; install them on a machine without internet |
+| `smartpm clean [--caches] [--orphans] [--duplicates [--keep eco]] [--dry-run]` | Show and remove package-manager caches, unused dependencies, duplicate software |
+| `smartpm serve [--port N] [--show-token] [--new-token]` | Local HTTP/JSON API (127.0.0.1 + token) for voice assistants: recommend, check, plan, confirm |
 | `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
 | `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
 | `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
@@ -384,6 +388,77 @@ Only the release notes, the version numbers and the matching lines (path, line n
 sent to Claude, never whole files. Then it asks `Upgrade now?` (`--yes` to go ahead; no answer = no
 upgrade, exit 0). The target respects the cooldown. `--json` puts the explanations next to the results.
 
+## Offline installs (`smartpm bundle`)
+
+```
+smartpm bundle create setup.yaml E:\bundle      # online: safety check + download
+smartpm bundle install E:\bundle                # offline machine (same OS/CPU)
+```
+
+`create` reads a setup file (the same format as `apply`), safety-checks each package and downloads
+everything an install needs into a new, empty folder:
+
+| Manager | What goes in the bundle | How it installs offline |
+|---|---|---|
+| PyPI | the package and all dependencies (`pip download`, for this OS and Python; GPU-specific PyTorch builds included) | `pip install --no-index --find-links` |
+| npm | an npm cache holding the whole dependency tree | `npm install -g --offline --cache` (install scripts still blocked by default) |
+| `gh:` / `url:` | the release asset (plus GPU runtime companions), SHA256-verified while downloading | smartpm's own installer, from the local file |
+
+Versions are fixed when the bundle is made (the cooldown applies to "latest"); pins in the setup file
+are applied after install. `bundle.json` records every file's SHA256: `install` refuses a bundle with
+a missing, changed or extra file, or one made for another OS/CPU (`--any-platform` to override), and
+installs nothing in that case. Installs go through the engine, so the **policy of the offline machine**
+applies, and history, `rollback` and the audit log work as usual. winget, Scoop, Chocolatey, the Store,
+apt and the other managers cannot install from local files; they are listed as skipped (exit 3) when
+the bundle is made. Dependencies of a bundled package are not subject to the cooldown.
+
+## Cleaning up (`smartpm clean`)
+
+`smartpm clean` shows, then (after confirmation) removes:
+
+* **caches**: each manager's download cache, emptied with its own command (`pip cache purge` or
+  `uv cache clean`, `npm cache clean --force`, `scoop cache rm *`, `composer clear-cache`,
+  `go clean -modcache`, `conda clean --all`, `brew cleanup --prune=all`, `sudo apt-get clean`,
+  `sudo dnf clean all`, `sudo pacman -Sc`), plus smartpm's leftover downloads, with sizes and the total;
+* **unused dependencies**: packages installed only as dependencies that nothing needs any more (apt,
+  dnf, pacman, Homebrew; other managers do not record why a package was installed and are listed as
+  such), removed one by one through the engine so `rollback` can undo each;
+* **duplicates**: software installed through two managers. Listed only, unless `--keep <manager>`
+  says which copy stays; the other copies are then removed.
+
+`--caches`, `--orphans`, `--duplicates` limit it to one kind, `-e` to some managers, `--dry-run` only
+shows. Every cleaning step is recorded in history and the audit log; `--json` reports sizes and results.
+
+## Local API for voice assistants (`smartpm serve`)
+
+`smartpm serve` starts an HTTP/JSON API on `http://127.0.0.1:8765` (`--port`). It listens on this
+machine only, refuses requests whose `Host` is not `127.0.0.1`/`localhost`, and every call except
+`/v1/health` needs `Authorization: Bearer <token>` (`smartpm serve --show-token`; `--new-token`
+replaces it). No CORS headers are sent, so web pages cannot call it.
+
+| Call | Body | Does |
+|---|---|---|
+| `GET /v1/health` | - | `{"ok": true, "version": ...}` |
+| `POST /v1/recommend` | `{"task": "pdf editor", "ai": false}` | ranked, verified options |
+| `POST /v1/check` | `{"ref": "pip:requests"}` | safety verdict and reasons |
+| `POST /v1/plan` | `{"action": "install", "refs": ["git", "npm:typescript"]}` | what would happen, a sentence to read out (`say`), and a `plan_id` |
+| `POST /v1/confirm` | `{"plan_id": "..."}` | carries the plan out |
+| `GET /v1/history?limit=20` | - | recent changes |
+
+Nothing changes in a single call: `plan` only describes, and `confirm` acts on a plan once, within 5
+minutes. A voice assistant reads `say` ("I will install pypi:six 1.17.0. Shall I go ahead?"), and calls
+`confirm` only after the user says yes. Policy, the safety check (a BLOCK is never forced through the
+API), cooldown, pins, history and the audit log apply as on the command line. Changes run one at a time.
+
+```python
+import httpx
+H = {"Authorization": "Bearer " + TOKEN}
+plan = httpx.post("http://127.0.0.1:8765/v1/plan", json={"action": "install", "refs": ["7zip"]}, headers=H).json()
+speak(plan["say"])
+if user_said_yes():
+    httpx.post("http://127.0.0.1:8765/v1/confirm", json={"plan_id": plan["plan_id"]}, headers=H)
+```
+
 ## Audit log
 
 Every change and every refusal is appended to `audit.jsonl` in the state directory (or
@@ -535,4 +610,4 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
 5. ~~**Smart layer**~~ (done; open items: live Claude run with a real key, `why` for winget/conda/PowerShell Gallery, recursive dependents).
 6. ~~**Polish**~~ (done; open items: first tagged release, PyPI publisher setup and winget submission by the maintainer, arm64 exe, code-signing the exe).
-7. **Differentiators**: A ~~`setup`, hardware-aware installs~~ (done; open items: live NVIDIA/ROCm runs, Intel XPU builds opt-in); B ~~supply-chain safety (cooldown, npm install scripts, license policy, SBOM) and `upgrade --explain`~~ (done; open items: live Claude run, cooldown for GitHub releases and OS managers, licenses for winget/Scoop/apt); C offline bundles, `clean`, `serve`.
+7. **Differentiators**: A ~~`setup`, hardware-aware installs~~ (done; open items: live NVIDIA/ROCm runs, Intel XPU builds opt-in); B ~~supply-chain safety (cooldown, npm install scripts, license policy, SBOM) and `upgrade --explain`~~ (done; open items: live Claude run, cooldown for GitHub releases and OS managers, licenses for winget/Scoop/apt); C ~~offline bundles, `clean`, `serve`~~ (done; open items: offline installs for winget/Scoop/apt, cargo/go bundles, TLS and multi-user tokens for `serve`).

@@ -15,7 +15,8 @@ import re
 
 from smartpm.backends.base import Backend
 from smartpm.backends.tables import clean_version
-from smartpm.models import InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
+from smartpm.disk import dir_size
+from smartpm.models import CacheInfo, InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
 from smartpm.runner import RunResult
 
 QUIET_ENV = {"HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1", "HOMEBREW_NO_EMOJI": "1"}
@@ -132,6 +133,20 @@ def parse_version(text: str) -> str | None:
     return m.group(1) if m else None
 
 
+
+def parse_brew_autoremove(text: str) -> list[str]:
+    """Formula names after "==> Would autoremove N unneeded formulae:" in ``brew autoremove --dry-run``."""
+    out: list[str] = []
+    listing = False
+    for line in text.splitlines():
+        if line.startswith("==>"):
+            listing = "autoremove" in line.lower()
+            continue
+        if listing and line.strip():
+            out += line.split()
+    return sorted(set(out))
+
+
 class BrewBackend(Backend):
     """Homebrew formulae and casks."""
 
@@ -200,3 +215,16 @@ class BrewBackend(Backend):
         if not res.ok and any(m in res.output.lower() for m in CASK_PIN_MARKERS):
             return None
         return self.op_result(res)
+
+    def cache_info(self) -> CacheInfo | None:
+        res = self.run(["--cache"], timeout=60)
+        path = res.stdout.strip() if res.ok and res.stdout.strip() else None
+        return CacheInfo(self.name, path, dir_size(path), "brew cleanup --prune=all")
+
+    def clean_cache(self) -> OpResult:
+        return self.op_result(self.run(["cleanup", "--prune=all"], timeout=1800))
+
+    def orphans(self) -> list[str] | None:
+        res = self.run(["autoremove", "--dry-run"], timeout=300)
+        return parse_brew_autoremove(res.stdout) if res.ok else None
+

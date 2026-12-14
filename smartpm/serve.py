@@ -1,0 +1,350 @@
+"""``smartpm serve``: a small local HTTP/JSON API so a voice assistant can drive smartpm.
+
+Security model:
+
+* Listens on 127.0.0.1 only. Requests whose ``Host`` header is not this machine are refused
+  (blocks DNS-rebinding from web pages).
+* Every endpoint except ``/v1/health`` needs ``Authorization: Bearer <token>``. The token is created
+  once and kept in the smartpm data folder (``smartpm serve --show-token``); ``--new-token`` replaces it.
+  Browsers cannot send that header cross-origin without a CORS preflight, which is never answered.
+* Nothing changes the machine in one call. ``POST /v1/plan`` returns what would happen and a
+  ``plan_id``; only ``POST /v1/confirm`` with that id (single use, 5 minutes) acts on it. The engine's
+  policy, safety check, cooldown, pins, history and audit log apply as on the command line. A plan
+  never uses ``--force``: a BLOCK verdict stays blocked.
+
+Endpoints (JSON in, JSON out):
+
+* ``GET  /v1/health``                      -> ``{"ok": true, "version": ...}``
+* ``POST /v1/recommend``  ``{"task": "...", "ai": false}``
+* ``POST /v1/check``      ``{"ref": "pip:requests"}``
+* ``POST /v1/plan``       ``{"action": "install|upgrade|uninstall", "refs": ["git", "npm:typescript"]}``
+* ``POST /v1/confirm``    ``{"plan_id": "..."}``
+* ``GET  /v1/history?limit=20``
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hmac
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import parse_qs, urlparse
+
+from smartpm import __version__
+from smartpm.errors import SmartpmError
+from smartpm.models import Verdict
+from smartpm.paths import data_dir
+from smartpm.spec import parse_ref
+
+if TYPE_CHECKING:
+    from smartpm.engine import Engine
+
+DEFAULT_PORT = 8765
+PLAN_TTL_SECONDS = 300
+MAX_BODY = 64 * 1024
+ACTIONS = ("install", "upgrade", "uninstall")
+
+
+def token_path() -> Path:
+    return data_dir() / "serve-token"
+
+
+def get_token(renew: bool = False) -> str:
+    """The API token, created on first use (owner-only file permissions where the OS has them)."""
+    path = token_path()
+    if not renew and path.is_file():
+        tok = path.read_text(encoding="utf-8").strip()
+        if len(tok) >= 32:
+            return tok
+    tok = secrets.token_urlsafe(32)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(tok + "\n")
+    os.replace(tmp, path)
+    return tok
+
+
+def to_json(obj: Any) -> Any:
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return {k: to_json(v) for k, v in dataclasses.asdict(obj).items()}
+    if isinstance(obj, dict):
+        return {str(k): to_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [to_json(v) for v in obj]
+    if hasattr(obj, "value") and obj.__class__.__module__.startswith("smartpm"):
+        return obj.value  # enums such as Verdict
+    return obj
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str, hint: str | None = None) -> None:
+        super().__init__(message)
+        self.status, self.message, self.hint = status, message, hint
+
+
+@dataclasses.dataclass
+class PendingPlan:
+    id: str
+    action: str
+    refs: list[str]
+    items: list[dict[str, Any]]
+    expires: float
+
+
+class Api:
+    """The request logic, separate from HTTP so it can be tested directly."""
+
+    def __init__(self, engine_factory: Callable[[], Engine], clock: Callable[[], float] = time.time) -> None:
+        self.engine_factory = engine_factory
+        self.clock = clock
+        self.plans: dict[str, PendingPlan] = {}
+        self.lock = threading.Lock()  # one change at a time
+
+    # ----- endpoints ---------------------------------------------------------------------
+    def health(self) -> dict[str, Any]:
+        return {"ok": True, "version": __version__}
+
+    def recommend(self, body: dict[str, Any]) -> dict[str, Any]:
+        from smartpm import recommend as rec
+        from smartpm.direct.assets import current_os
+        from smartpm.llm import ClaudeAdvisor
+
+        task = _str(body, "task")
+        engine = self.engine_factory()
+        advisor = ClaudeAdvisor.from_env() if body.get("ai") else None
+        result = rec.recommend(task, engine.registry, advisor=advisor, ask_llm=bool(body.get("ai")), os_name=current_os())
+        return {"task": task, **to_json(result)}
+
+    def check(self, body: dict[str, Any]) -> dict[str, Any]:
+        ref = _str(body, "ref")
+        engine = self.engine_factory()
+        backend, name, report = engine.check(parse_ref(ref))
+        return {"ref": f"{backend.name}:{name}", "verdict": report.verdict.value, "reasons": report.reasons,
+                "policy": report.policy, "safety": to_json(report)}
+
+    def plan(self, body: dict[str, Any]) -> dict[str, Any]:
+        action = _str(body, "action")
+        if action not in ACTIONS:
+            raise ApiError(400, f"action must be one of {', '.join(ACTIONS)}.")
+        refs = body.get("refs")
+        if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r.strip() for r in refs) or len(refs) > 20:
+            raise ApiError(400, "refs must be a list of 1-20 package references.")
+        engine = self.engine_factory()
+        items = []
+        for raw in refs:
+            items.append(self._plan_one(engine, action, raw.strip()))
+        plan_id = uuid.uuid4().hex
+        actionable = [i for i in items if i["will"] not in ("nothing", "refused")]
+        out = {"action": action, "items": items, "plan_id": None, "expires_at": None,
+               "say": _speech(action, items)}
+        if actionable:
+            expires = self.clock() + PLAN_TTL_SECONDS
+            with self.lock:
+                self._expire()
+                self.plans[plan_id] = PendingPlan(plan_id, action, [i["ref"] for i in actionable], items, expires)
+            out["plan_id"] = plan_id
+            out["expires_at"] = datetime.fromtimestamp(expires, timezone.utc).isoformat()
+        return out
+
+    def _plan_one(self, engine: Engine, action: str, raw: str) -> dict[str, Any]:
+        try:
+            ref = parse_ref(raw)
+            if action == "install":
+                backend, name, report = engine.check(ref)
+                plan = backend.plan(name, ref.version)
+                if ref.version is None and plan.action == "install":
+                    pick = engine.cooldown(backend, report.facts)
+                    if pick.version:
+                        plan = backend.plan(name, pick.version)
+                        plan.notes.append(pick.note)  # type: ignore[arg-type]
+                refused = bool(report.policy) or report.verdict is Verdict.BLOCK
+                will = "refused" if refused else "nothing" if plan.action == "noop" else plan.action
+                return {"ref": f"{backend.name}:{name}" + (f"@{ref.version}" if ref.version else ""), "will": will,
+                        "from": plan.from_version, "to": plan.to_version, "verdict": report.verdict.value,
+                        "reasons": report.policy or report.reasons, "notes": plan.notes}
+            backend, name = engine.resolve_installed(ref)
+            current = backend.installed_version(name)
+            if current is None:
+                return {"ref": f"{backend.name}:{name}", "will": "nothing", "reasons": ["not installed"]}
+            if action == "uninstall":
+                return {"ref": f"{backend.name}:{name}", "will": "uninstall", "from": current, "to": None}
+            target = backend.plan(name).to_version
+            pinned = engine.db.get_pin(backend.name, name)
+            will = "nothing" if pinned or target in (None, current) else "upgrade"
+            return {"ref": f"{backend.name}:{name}", "will": will, "from": current, "to": target,
+                    "reasons": ["pinned"] if pinned else []}
+        except SmartpmError as exc:
+            return {"ref": raw, "will": "refused", "reasons": [exc.message], "hint": exc.hint}
+
+    def confirm(self, body: dict[str, Any]) -> dict[str, Any]:
+        plan_id = _str(body, "plan_id")
+        with self.lock:
+            self._expire()
+            pending = self.plans.pop(plan_id, None)
+            if pending is None:
+                raise ApiError(404, "Unknown or expired plan_id; ask for a new plan.")
+            engine = self.engine_factory()
+            results = []
+            for raw in pending.refs:
+                ref = parse_ref(raw)
+                try:
+                    if pending.action == "install":
+                        outcome = engine.install(ref)
+                    elif pending.action == "upgrade":
+                        outcome = engine.upgrade(ref)
+                    else:
+                        outcome = engine.uninstall(ref)
+                    results.append(to_json(outcome))
+                except SmartpmError as exc:
+                    results.append({"ecosystem": ref.ecosystem, "name": ref.name, "op": pending.action, "ok": False,
+                                    "message": exc.message, "hint": exc.hint, "blocked": exc.exit_code == 2})
+        ok = all(r.get("ok") for r in results)
+        return {"plan_id": plan_id, "ok": ok, "results": results,
+                "say": f"Done: {pending.action} of {len(results)} package(s) {'succeeded' if ok else 'had problems'}."}
+
+    def history(self, query: dict[str, list[str]]) -> dict[str, Any]:
+        try:
+            limit = max(1, min(200, int((query.get("limit") or ["20"])[0])))
+        except ValueError:
+            raise ApiError(400, "limit must be a number.") from None
+        return {"history": to_json(self.engine_factory().db.history(limit=limit))}
+
+    def _expire(self) -> None:
+        now = self.clock()
+        for pid in [p for p, plan in self.plans.items() if plan.expires < now]:
+            del self.plans[pid]
+
+    # ----- dispatch ----------------------------------------------------------------------
+    def handle(self, method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        url = urlparse(path)
+        routes = {("GET", "/v1/health"): lambda: self.health(),
+                  ("POST", "/v1/recommend"): lambda: self.recommend(body or {}),
+                  ("POST", "/v1/check"): lambda: self.check(body or {}),
+                  ("POST", "/v1/plan"): lambda: self.plan(body or {}),
+                  ("POST", "/v1/confirm"): lambda: self.confirm(body or {}),
+                  ("GET", "/v1/history"): lambda: self.history(parse_qs(url.query))}
+        fn = routes.get((method, url.path))
+        if fn is None:
+            known = {p for _, p in routes}
+            return (405 if url.path in known else 404), {"ok": False, "error": f"No {method} {url.path}."}
+        try:
+            return 200, fn()
+        except ApiError as exc:
+            return exc.status, {"ok": False, "error": exc.message, "hint": exc.hint}
+        except SmartpmError as exc:
+            return 422, {"ok": False, "error": exc.message, "hint": exc.hint}
+
+
+def _str(body: dict[str, Any], key: str) -> str:
+    value = body.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ApiError(400, f"'{key}' is required (a non-empty string).")
+    return value.strip()
+
+
+def _speech(action: str, items: list[dict[str, Any]]) -> str:
+    """One sentence a voice assistant can read out before asking for confirmation."""
+    doing = [f"{i['will']} {i['ref']}" + (f" {i['to']}" if i.get("to") and i["will"] != "uninstall" else "") for i in items
+             if i["will"] not in ("nothing", "refused")]
+    refused = [i["ref"] for i in items if i["will"] == "refused"]
+    parts = []
+    if doing:
+        parts.append("I will " + ", ".join(doing) + ". Shall I go ahead?")
+    if refused:
+        parts.append("I can't " + action + " " + ", ".join(refused) + ".")
+    return " ".join(parts) or "Nothing to do."
+
+
+def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"smartpm/{__version__}"
+        sys_version = ""
+
+        def log_message(self, fmt: str, *args: Any) -> None:  # quiet; the audit log records changes
+            if os.environ.get("SMARTPM_SERVE_LOG"):
+                sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+        def _send(self, status: int, payload: dict[str, Any]) -> None:
+            data = json.dumps(payload, default=str).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _guard(self) -> bool:
+            host = (self.headers.get("Host") or "").lower()
+            allowed = {f"127.0.0.1:{port_ref[0]}", f"localhost:{port_ref[0]}"}
+            if host not in allowed:
+                self._send(403, {"ok": False, "error": "Host not allowed."})
+                return False
+            if urlparse(self.path).path == "/v1/health":
+                return True
+            auth = self.headers.get("Authorization") or ""
+            given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            if not given or not hmac.compare_digest(given.encode(), token.encode()):
+                self._send(401, {"ok": False, "error": "Missing or wrong bearer token.",
+                                 "hint": "smartpm serve --show-token prints it."})
+                return False
+            return True
+
+        def do_GET(self) -> None:  # noqa: N802 - http.server API
+            if self._guard():
+                self._send(*api.handle("GET", self.path, None))
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._guard():
+                return
+            if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(415, {"ok": False, "error": "Send JSON (Content-Type: application/json)."})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                if 0 < length <= 16 * MAX_BODY:
+                    self.rfile.read(length)  # drain it, so the client reads the answer instead of a reset
+                self.close_connection = True
+                self._send(413, {"ok": False, "error": f"Body must be at most {MAX_BODY} bytes."})
+                return
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                self._send(400, {"ok": False, "error": "Body is not valid JSON."})
+                return
+            if not isinstance(body, dict):
+                self._send(400, {"ok": False, "error": "Body must be a JSON object."})
+                return
+            self._send(*api.handle("POST", self.path, body))
+
+        def do_PUT(self) -> None:  # noqa: N802
+            self._send(405, {"ok": False, "error": "Method not allowed."})
+
+        do_DELETE = do_PATCH = do_PUT  # noqa: N815
+
+        def do_OPTIONS(self) -> None:  # noqa: N802 - no CORS: browsers may not call this API
+            self._send(405, {"ok": False, "error": "Method not allowed."})
+
+    return Handler
+
+
+def make_server(api: Api, token: str, port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
+    """A server bound to 127.0.0.1 (``port`` 0 = any free port)."""
+    port_ref = [port]
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(api, token, port_ref))
+    port_ref[0] = server.server_address[1]
+    server.daemon_threads = True
+    return server

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 from urllib.parse import quote
 
 from smartpm.backends.base import Backend
+from smartpm.disk import dir_size
 from smartpm.models import (
+    CacheInfo,
     InstalledPackage,
     OutdatedPackage,
     PackageFacts,
@@ -192,8 +196,36 @@ class NpmBackend(Backend):
     def install(self, name: str, version: str | None = None) -> OpResult:
         return self.op_result(self.run(["install", "-g", f"{name}@{version}" if version else name, *self._scripts()]))
 
+    # ----- offline bundles -----------------------------------------------------
+    def bundle_fetch(self, name: str, version: str, dest: Path) -> dict | OpResult:
+        """Fill an npm cache folder with ``name@version`` and its whole dependency tree.
+
+        npm installs into a throw-away prefix with ``--cache dest``; the cache then holds every
+        tarball, and ``npm install --offline --cache dest`` works without a network.
+        """
+        dest.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="smartpm-npm-") as tmp:
+            res = self.run(["install", "-g", f"{name}@{version}", "--prefix", tmp, "--cache", str(dest), "--ignore-scripts",
+                            "--no-audit", "--no-fund"], timeout=3600)
+        if not res.ok:
+            return OpResult(False, res.returncode, (res.stderr.strip() or "npm install failed.").splitlines()[-1])
+        return {"spec": f"{name}@{version}"}
+
+    def install_bundled(self, record: dict, folder: Path, name: str, version: str) -> OpResult:
+        return self.op_result(self.run(["install", "-g", record.get("spec") or f"{name}@{version}", "--offline", "--cache", str(folder),
+                                        "--no-audit", "--no-fund", *self._scripts()]))
+
     def uninstall(self, name: str) -> OpResult:
         return self.op_result(self.run(["uninstall", "-g", name]))
 
     def upgrade(self, name: str) -> OpResult:
         return self.op_result(self.run(["install", "-g", f"{name}@latest", *self._scripts()]))
+
+    def cache_info(self) -> CacheInfo | None:
+        res = self.run(["config", "get", "cache"], timeout=60)
+        path = res.stdout.strip() if res.ok and res.stdout.strip() else None
+        return CacheInfo(self.name, path, dir_size(path), "npm cache clean --force")
+
+    def clean_cache(self) -> OpResult:
+        return self.op_result(self.run(["cache", "clean", "--force"], timeout=1800))
+

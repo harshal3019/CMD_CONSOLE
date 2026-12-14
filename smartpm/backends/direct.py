@@ -22,7 +22,7 @@ from urllib.parse import quote, unquote, urlparse
 from smartpm.backends.base import Backend, normalize_software
 from smartpm.direct.assets import (Asset, asset_ext, checksum_candidates, companion_assets, current_arch, current_os,
                                    digest_sha256, has_accelerator, parse_checksum, pick_asset)
-from smartpm.direct.download import Downloader
+from smartpm.direct.download import Downloader, DownloadResult, sha256_file
 from smartpm.direct.store import AppManifest, AppStore, VersionRecord, command_of, extract, find_commands, now
 from smartpm.direct.userpath import ensure_user_path
 from smartpm.errors import SmartpmError
@@ -150,7 +150,7 @@ class DirectBackend(Backend):
         if from_file:
             return from_file, "checksums file", None
         if from_api:
-            return from_api, "github digest", None
+            return from_api, getattr(self, "_digest_source", "github digest"), None
         return None, None, None
 
     def _pick(self, assets: list[Asset]) -> Asset | None:
@@ -227,6 +227,53 @@ class DirectBackend(Backend):
         if companions:
             msg += f" Also unpacked {', '.join(c.name for c in companions)} next to it."
         return OpResult(True, 0, msg, hint=ensure_user_path(self.store.bin))
+
+    # ----- offline bundles -------------------------------------------------
+    def _resolve_asset(self, name: str, version: str | None):  # pragma: no cover - overridden
+        raise NotImplementedError
+
+    def bundle_fetch(self, name: str, version: str | None, dest: Path) -> dict | OpResult:
+        """Download (and verify) what ``install`` would unpack into ``dest``; a record for :meth:`install_bundled`."""
+        target = self._resolve_asset(name, version)
+        if isinstance(target, OpResult):
+            return target
+        app, source, ver, tag, asset, assets, _ = target
+        files = []
+        for a in [asset, *companion_assets(asset, assets, current_os(), current_arch())]:
+            path, sha, verified_by, fail = self._fetch_verified(app, a, assets)
+            if fail:
+                return fail
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(path), str(dest / a.name))
+            files.append({"name": a.name, "url": a.url, "sha256": sha, "verified_by": verified_by})
+        return {"app": app, "source": source, "version": ver, "tag": tag, "files": files}
+
+    def install_bundled(self, record: dict, folder: Path) -> OpResult:
+        """Install from files a bundle carries (no network: their SHA256 was checked when the bundle was made)."""
+        assets = [Asset(f["name"], f["url"], None, f"sha256:{f['sha256']}") for f in record["files"]]
+        saved = self.downloader
+        self.downloader = LocalDownloader({f["url"]: folder / f["name"] for f in record["files"]})
+        self._digest_source = "bundle checksum, checked when the bundle was made"
+        try:
+            return self._install_asset(record["app"], record["source"], record.get("version"), record.get("tag"), assets[0], assets)
+        finally:
+            self.downloader = saved
+            del self._digest_source
+
+
+class LocalDownloader:
+    """A Downloader that serves files already on disk (offline bundles), by URL."""
+
+    def __init__(self, files: dict[str, Path]) -> None:
+        self.files = files
+
+    def fetch(self, url: str, dest: Path, expected_size: int | None = None, progress=None) -> DownloadResult:  # noqa: ANN001
+        src = self.files.get(url)
+        if src is None or not src.is_file():
+            return DownloadResult(None, error=f"{url} is not in the bundle.")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        return DownloadResult(dest, sha256_file(dest), dest.stat().st_size)
 
 
 def _merge_companions(archives: list[Path], target: Path, staging: Path) -> None:
@@ -409,6 +456,17 @@ class GithubBackend(DirectBackend):
 
     # actions
     def install(self, name: str, version: str | None = None) -> OpResult:
+        target = self._resolve_asset(name, version)
+        if isinstance(target, OpResult):
+            return target
+        app, source, ver, tag, asset, assets, prerelease = target
+        result = self._install_asset(app, source, ver, tag, asset, assets)
+        if result.ok and prerelease and version is None:
+            result.message += f" Note: {tag} is a prerelease; {name} has no stable release with a build for this machine."
+        return result
+
+    def _resolve_asset(self, name: str, version: str | None):
+        """(app, source, version, tag, asset, assets, prerelease) to install, or an OpResult saying why not."""
         if not self._valid(name):
             return OpResult(False, 2, f"'{name}' is not a GitHub repository (expected owner/repo).")
         short = name.split("/", 1)[1]
@@ -430,10 +488,7 @@ class GithubBackend(DirectBackend):
             return OpResult(False, 1, f"No asset in {name} {tag} fits this OS/CPU (has: {names}).",
                             hint="Pick a file yourself: smartpm install url:<download URL>")
         app = self._app_name(short, name)
-        result = self._install_asset(app, name, normalize_tag(tag, short), tag, asset, assets)
-        if result.ok and rel.get("prerelease") and version is None:
-            result.message += f" Note: {tag} is a prerelease; {name} has no stable release with a build for this machine."
-        return result
+        return app, name, normalize_tag(tag, short), tag, asset, assets, bool(rel.get("prerelease"))
 
     def upgrade(self, name: str) -> OpResult:
         m = self._manifest(name)
@@ -513,11 +568,16 @@ class UrlBackend(DirectBackend):
     def install(self, name: str, version: str | None = None) -> OpResult:
         if not self._valid(name):
             return OpResult(False, 2, f"'{name}' is not an https URL.", hint="smartpm install url:https://example.com/tool-1.0-windows-x64.zip")
+        app, source, ver, tag, asset, assets, _ = self._resolve_asset(name, version)
+        return self._install_asset(app, source, ver, tag, asset, assets)
+
+    def _resolve_asset(self, name: str, version: str | None):
+        if not self._valid(name):
+            return OpResult(False, 2, f"'{name}' is not an https URL.", hint="smartpm install url:https://example.com/tool-1.0-windows-x64.zip")
         app_guess, guessed_version, fname = url_app_and_version(name)
         asset = Asset(fname, name)
         siblings = [Asset(fname + ".sha256", name + ".sha256")]
-        app = self._app_name(app_guess, name)
-        return self._install_asset(app, name, guessed_version, None, asset, siblings + [asset])
+        return self._app_name(app_guess, name), name, guessed_version, None, asset, siblings + [asset], False
 
     def upgrade(self, name: str) -> OpResult:
         m = self._manifest(name)

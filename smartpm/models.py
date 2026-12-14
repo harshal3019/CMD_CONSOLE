@@ -122,6 +122,18 @@ class Plan:
 
 
 @dataclass
+class CacheInfo:
+    """A package manager's download cache."""
+
+    ecosystem: str
+    path: str | None
+    #: Bytes on disk; None = could not be measured.
+    size: int | None = None
+    #: The native command that empties it (shown in the plan); None = smartpm cannot clean it.
+    command: str | None = None
+
+
+@dataclass
 class OpResult:
     """Result of running a native install/uninstall/upgrade."""
 

@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from smartpm.backends.base import Backend, normalize_software
+from smartpm.disk import dir_size
 from smartpm.models import (
+    CacheInfo,
     InstalledPackage,
     OpResult,
     OutdatedPackage,
@@ -213,3 +215,12 @@ class GoBackend(Backend):
                 return OpResult(False, 1, f"Could not delete {b.file}: {exc}",
                                 hint="Close any program using it and retry.")
         return OpResult(True, 0, "Removed " + ", ".join(b.file for b in matches))
+
+    def cache_info(self) -> CacheInfo | None:
+        res = self.run(["env", "GOMODCACHE"], timeout=60)
+        path = res.stdout.strip() if res.ok and res.stdout.strip() else None
+        return CacheInfo(self.name, path, dir_size(path), "go clean -modcache")
+
+    def clean_cache(self) -> OpResult:
+        return self.op_result(self.run(["clean", "-modcache"], timeout=1800))
+

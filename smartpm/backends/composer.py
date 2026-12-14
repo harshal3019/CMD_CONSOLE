@@ -11,7 +11,9 @@ import os
 from urllib.parse import quote
 
 from smartpm.backends.base import Backend
+from smartpm.disk import dir_size
 from smartpm.models import (
+    CacheInfo,
     InstalledPackage,
     OpResult,
     OutdatedPackage,
@@ -228,3 +230,12 @@ class ComposerBackend(Backend):
             return None
         major_minor = ".".join(current.lstrip("v").split(".")[:2])
         return self.op_result(self._run("require", f"{name}:^{major_minor}"))
+
+    def cache_info(self) -> CacheInfo | None:
+        res = self.run(["config", "--global", "cache-dir", "--no-ansi"], timeout=60)
+        path = res.stdout.strip().splitlines()[-1].strip() if res.ok and res.stdout.strip() else None
+        return CacheInfo(self.name, path, dir_size(path), "composer clear-cache")
+
+    def clean_cache(self) -> OpResult:
+        return self.op_result(self.run(["clear-cache", "--no-ansi"], timeout=1800))
+

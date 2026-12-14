@@ -14,7 +14,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from smartpm.backends.base import Backend
+from smartpm.disk import dir_size
 from smartpm.models import (
+    CacheInfo,
     InstalledPackage,
     OpResult,
     OutdatedPackage,
@@ -198,3 +200,16 @@ class CondaBackend(Backend):
             if pin_name(spec) == name:
                 result = self.op_result(self.run(["config", "--env", "--remove", "pinned_packages", spec], timeout=60))
         return result
+
+    def cache_info(self) -> CacheInfo | None:
+        res = self.run(["info", "--json"], timeout=120)
+        try:
+            dirs = json.loads(res.stdout).get("pkgs_dirs") or [] if res.ok else []
+        except ValueError:
+            dirs = []
+        path = dirs[0] if dirs else None
+        return CacheInfo(self.name, path, dir_size(path), "conda clean --all --yes")
+
+    def clean_cache(self) -> OpResult:
+        return self.op_result(self.run(["clean", "--all", "--yes"], timeout=1800))
+

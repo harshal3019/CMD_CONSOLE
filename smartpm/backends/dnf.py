@@ -7,12 +7,14 @@ non-zero, which is exactly the form dnf accepts in ``name-[epoch:]ver-rel``.
 
 from __future__ import annotations
 
+import os
 import re
 
 from smartpm.backends.apt import sudo_run
 from smartpm.backends.base import Backend
 from smartpm.backends.tables import clean_version
-from smartpm.models import InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
+from smartpm.disk import dir_size
+from smartpm.models import CacheInfo, InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
 from smartpm.versions import compare_versions
 
 RPM_FORMAT = "%{NAME}\\t%{EPOCHNUM}\\t%{VERSION}-%{RELEASE}\\n"
@@ -202,3 +204,15 @@ class DnfBackend(Backend):
 
     def native_unpin(self, name: str) -> OpResult | None:
         return self._versionlock(["delete", name])
+
+    def cache_info(self) -> CacheInfo | None:
+        path = next((p for p in ("/var/cache/libdnf5", "/var/cache/dnf") if os.path.isdir(p)), "/var/cache/dnf")
+        return CacheInfo(self.name, path, dir_size(path), "sudo dnf clean all")
+
+    def clean_cache(self) -> OpResult:
+        return self.privileged_result(self.run_privileged(["clean", "all"], timeout=600))
+
+    def orphans(self) -> list[str] | None:
+        res = self.run(["-q", "repoquery", "--unneeded", "--qf", "%{name}\n"], timeout=300)
+        return sorted({ln.strip() for ln in res.stdout.splitlines() if ln.strip()}) if res.ok else None
+

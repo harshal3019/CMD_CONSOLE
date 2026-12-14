@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from smartpm.http import Http
 from smartpm.models import (
+    CacheInfo,
     InstalledPackage,
     OpResult,
     OutdatedPackage,
@@ -168,6 +169,18 @@ class Backend(ABC):
             return None
         first = res.stdout.strip().splitlines()
         return first[0].strip() if first else None
+
+    # ----- clean ---------------------------------------------------------------
+    def cache_info(self) -> "CacheInfo | None":
+        """Where the download cache is and how to empty it; None = this manager has none smartpm knows."""
+        return None
+
+    def clean_cache(self) -> OpResult:
+        return OpResult(False, 1, f"smartpm cannot clean the {self.display} cache.")
+
+    def orphans(self) -> list[str] | None:
+        """Packages installed only as dependencies that nothing needs any more; None = unknown for this manager."""
+        return None
 
     def run(self, args: list[str], timeout: float | None = 1800) -> RunResult:
         """Run the native tool."""

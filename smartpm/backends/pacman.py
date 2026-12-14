@@ -15,7 +15,8 @@ import re
 from smartpm.backends.apt import sudo_run
 from smartpm.backends.base import Backend
 from smartpm.backends.tables import clean_version
-from smartpm.models import InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
+from smartpm.disk import dir_size
+from smartpm.models import CacheInfo, InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
 
 SEARCH_HEAD_RE = re.compile(r"^([\w.+\-]+)/(\S+)\s+(\S+)(.*)$")
 QU_RE = re.compile(r"^(\S+)\s+(\S+)\s+->\s+(\S+)(.*)$")
@@ -174,3 +175,17 @@ class PacmanBackend(Backend):
     def upgrade(self, name: str) -> OpResult:
         # Installs the version in the synced database (no -y: avoids partial upgrades).
         return self._priv(["-S", "--noconfirm", name])
+
+    def cache_info(self) -> CacheInfo | None:
+        path = "/var/cache/pacman/pkg"
+        return CacheInfo(self.name, path, dir_size(path), "sudo pacman -Sc --noconfirm")
+
+    def clean_cache(self) -> OpResult:
+        return self.privileged_result(self.run_privileged(["-Sc", "--noconfirm"], timeout=600))
+
+    def orphans(self) -> list[str] | None:
+        res = self.run(["-Qdtq"], timeout=120)
+        if res.returncode == 1 and not res.stdout.strip():
+            return []  # pacman exits 1 when there are no orphans
+        return [ln.strip() for ln in res.stdout.splitlines() if ln.strip()] if res.ok else None
+

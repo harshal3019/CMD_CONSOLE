@@ -20,7 +20,8 @@ from typing import Mapping
 from smartpm import platform as _platform
 from smartpm.backends.base import Backend
 from smartpm.backends.tables import clean_version
-from smartpm.models import InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
+from smartpm.disk import dir_size
+from smartpm.models import CacheInfo, InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
 from smartpm.runner import RunResult
 
 NONINTERACTIVE = {"DEBIAN_FRONTEND": "noninteractive"}
@@ -172,6 +173,12 @@ def parse_rdepends(text: str, name: str) -> list[str]:
     return out
 
 
+
+def parse_apt_autoremove(text: str) -> list[str]:
+    """Package names from ``apt-get -s autoremove`` ("Remv libfoo1 [1.2-3]")."""
+    return sorted({m.group(1) for m in re.finditer(r"^Remv (\S+)", text, re.M)})
+
+
 class AptBackend(Backend):
     """apt / dpkg (Debian, Ubuntu, WSL)."""
 
@@ -239,3 +246,15 @@ class AptBackend(Backend):
 
     def native_unpin(self, name: str) -> OpResult | None:
         return self.privileged_result(sudo_run(self, "apt-mark", ["unhold", name], timeout=120))
+
+    def cache_info(self) -> CacheInfo | None:
+        path = "/var/cache/apt/archives"
+        return CacheInfo(self.name, path, dir_size(path), "sudo apt-get clean")
+
+    def clean_cache(self) -> OpResult:
+        return self.privileged_result(self.run_privileged(["clean"], timeout=600))
+
+    def orphans(self) -> list[str] | None:
+        res = self.run(["-s", "autoremove"], timeout=300)
+        return parse_apt_autoremove(res.stdout) if res.ok else None
+

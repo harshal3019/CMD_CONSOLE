@@ -297,6 +297,23 @@ class Engine:
         outcome.notes = notes + ([note] if note else [])
         return outcome
 
+    def install_prepared(self, backend: Backend, name: str, version: str | None, action: Callable[[], OpResult],
+                         detail: str) -> ActionOutcome:
+        """Install from something already fetched (an offline bundle): policy, scripts and history still apply.
+
+        The safety check needs the registry, so it ran when the files were fetched; the policy is
+        checked again here because it may differ on this machine.
+        """
+        want = backend.canonical_version(version) if version else None
+        self._policy_block("install", backend, name, self.policy.check_ref(backend.name, name, want))
+        before = backend.installed_version(name)
+        if before is not None and (want is None or before == want):
+            return ActionOutcome(backend.name, name, "install", True, before, before, "Already installed.", skipped=True)
+        if before is not None:
+            self._enforce_pin(backend, name, want)
+        self._prepare(backend, name)
+        return self._record("install", backend, name, before, action(), detail=detail, expected=want)
+
     def use(self, ref: PackageRef) -> ActionOutcome:
         """Switch an app to another installed side-by-side version (direct backends)."""
         if not ref.version:

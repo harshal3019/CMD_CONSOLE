@@ -1,0 +1,204 @@
+{
+ "info": {
+  "name": "numpy",
+  "version": "2.5.5",
+  "summary": "Fundamental package for array computing in Python",
+  "author": "Travis E. Oliphant et al.",
+  "license": null,
+  "license_expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+  "requires_python": ">=3.12",
+  "yanked": false,
+  "project_urls": {
+   "documentation": "https://numpy.org/doc/",
+   "download": "https://pypi.org/project/numpy/#files",
+   "homepage": "https://numpy.org",
+   "release notes": "https://numpy.org/doc/stable/release",
+   "source": "https://github.com/numpy/numpy",
+   "tracker": "https://github.com/numpy/numpy/issues"
+  },
+  "home_page": null,
+  "classifiers": [
+   "Development Status :: 5 - Production/Stable",
+   "Intended Audience :: Developers",
+   "Intended Audience :: Science/Research",
+   "Operating System :: MacOS",
+   "Operating System :: Microsoft :: Windows",
+   "Operating System :: POSIX",
+   "Operating System :: Unix",
+   "Programming Language :: C",
+   "Programming Language :: Python",
+   "Programming Language :: Python :: 3",
+   "Programming Language :: Python :: 3 :: Only",
+   "Programming Language :: Python :: 3.12",
+   "Programming Language :: Python :: 3.13",
+   "Programming Language :: Python :: 3.14",
+   "Programming Language :: Python :: 3.15",
+   "Programming Language :: Python :: Implementation :: CPython",
+   "Topic :: Scientific/Engineering",
+   "Topic :: Software Development",
+   "Typing :: Typed"
+  ]
+ },
+ "releases": {
+  "1.26.4": [
+   {
+    "filename": "numpy-1.26.4-cp310-cp310-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp310",
+    "requires_python": ">=3.9",
+    "size": 15808905,
+    "upload_time_iso_8601": "2024-02-05T23:51:03.701656Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-1.26.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.9",
+    "size": 17950613,
+    "upload_time_iso_8601": "2024-02-05T23:56:56.054055Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-1.26.4-cp312-cp312-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.9",
+    "size": 15517754,
+    "upload_time_iso_8601": "2024-02-05T23:58:36.364428Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-1.26.4.tar.gz",
+    "packagetype": "sdist",
+    "python_version": "source",
+    "requires_python": ">=3.9",
+    "size": 15786129,
+    "upload_time_iso_8601": "2024-02-06T00:26:44.495150Z",
+    "yanked": false
+   }
+  ],
+  "2.2.6": [
+   {
+    "filename": "numpy-2.2.6-cp310-cp310-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp310",
+    "requires_python": ">=3.10",
+    "size": 12904620,
+    "upload_time_iso_8601": "2025-05-17T21:30:48.994208Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6-cp312-cp312-macosx_14_0_arm64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.10",
+    "size": 5084103,
+    "upload_time_iso_8601": "2025-05-17T21:35:10.622687Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.10",
+    "size": 16527618,
+    "upload_time_iso_8601": "2025-05-17T21:36:06.711735Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6-cp312-cp312-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.10",
+    "size": 12614190,
+    "upload_time_iso_8601": "2025-05-17T21:37:26.213462Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6-cp313-cp313-macosx_14_0_arm64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp313",
+    "requires_python": ">=3.10",
+    "size": 5076765,
+    "upload_time_iso_8601": "2025-05-17T21:38:27.319895Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6-cp313-cp313-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp313",
+    "requires_python": ">=3.10",
+    "size": 12610885,
+    "upload_time_iso_8601": "2025-05-17T21:44:05.145474Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.2.6.tar.gz",
+    "packagetype": "sdist",
+    "python_version": "source",
+    "requires_python": ">=3.10",
+    "size": 20276440,
+    "upload_time_iso_8601": "2025-05-17T22:38:04.611431Z",
+    "yanked": false
+   }
+  ],
+  "2.5.5": [
+   {
+    "filename": "numpy-2.5.5-cp312-cp312-macosx_14_0_arm64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.12",
+    "size": 5513680,
+    "upload_time_iso_8601": "2026-11-15T21:30:15.201931Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.5.5-cp312-cp312-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp312",
+    "requires_python": ">=3.12",
+    "size": 12580189,
+    "upload_time_iso_8601": "2026-11-15T21:30:30.025338Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.5.5-cp313-cp313-macosx_14_0_arm64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp313",
+    "requires_python": ">=3.12",
+    "size": 5508218,
+    "upload_time_iso_8601": "2026-11-15T21:30:38.357921Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.5.5-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp313",
+    "requires_python": ">=3.12",
+    "size": 15713899,
+    "upload_time_iso_8601": "2026-11-15T21:30:44.066162Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.5.5-cp313-cp313-win_amd64.whl",
+    "packagetype": "bdist_wheel",
+    "python_version": "cp313",
+    "requires_python": ">=3.12",
+    "size": 12573354,
+    "upload_time_iso_8601": "2026-11-15T21:30:53.308224Z",
+    "yanked": false
+   },
+   {
+    "filename": "numpy-2.5.5.tar.gz",
+    "packagetype": "sdist",
+    "python_version": "source",
+    "requires_python": ">=3.12",
+    "size": 20873892,
+    "upload_time_iso_8601": "2026-11-15T21:32:28.607313Z",
+    "yanked": false
+   }
+  ]
+ },
+ "vulnerabilities": []
+}

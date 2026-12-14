@@ -106,6 +106,9 @@ class DirectBackend(Backend):
         self.store.remove_app(m.app)
         return OpResult(True, 0, f"Removed {m.app} ({len(m.versions)} version(s)) and its commands.")
 
+    def install_root(self) -> str | None:
+        return str(self.store.root)
+
     def use(self, name: str, version: str) -> OpResult | None:
         """Make an installed version current (shims point to it)."""
         m = self._manifest(name)

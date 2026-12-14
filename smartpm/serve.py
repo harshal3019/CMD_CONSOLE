@@ -274,7 +274,25 @@ def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequ
             if os.environ.get("SMARTPM_SERVE_LOG"):
                 sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+        def _drain(self) -> None:
+            """Read an unread request body before answering early (401/403/413/415).
+
+            The connection closes after every answer; closing a socket with unread data makes the
+            OS send a reset (Windows especially), and the client may then see a dropped connection
+            instead of the answer. Bodies above the drain limit are not read: the socket just closes.
+            """
+            if getattr(self, "_body_read", False):
+                return
+            self._body_read = True
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError):
+                return
+            if 0 < length <= 16 * MAX_BODY:
+                self.rfile.read(length)
+
         def _send(self, status: int, payload: dict[str, Any]) -> None:
+            self._drain()
             data = json.dumps(payload, default=str).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -315,11 +333,10 @@ def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequ
             except ValueError:
                 length = -1
             if length < 0 or length > MAX_BODY:
-                if 0 < length <= 16 * MAX_BODY:
-                    self.rfile.read(length)  # drain it, so the client reads the answer instead of a reset
-                self.close_connection = True
+                self.close_connection = True  # _send drains a moderately large body first
                 self._send(413, {"ok": False, "error": f"Body must be at most {MAX_BODY} bytes."})
                 return
+            self._body_read = True
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:

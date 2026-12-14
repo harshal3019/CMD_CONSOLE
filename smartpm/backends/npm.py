@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
@@ -123,7 +124,28 @@ def facts_from_doc(doc: dict, downloads: int | None) -> PackageFacts:
         license=npm_license(latest_meta) or info.license,
         release_dates={v: str(t)[:10] for v, t in times.items() if v not in ("created", "modified") and v in (doc.get("versions") or {})} or None,
         install_scripts=has_install_scripts(latest_meta) if latest_meta else None,
+        **npm_requirements(doc.get("versions") or {}),
     )
+
+
+def npm_requirements(versions: dict) -> dict:
+    """engines.node, unpacked size and os/cpu limits per version (only what the registry states)."""
+    engines: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    platforms: dict[str, dict[str, list[str]]] = {}
+    for version, meta in versions.items():
+        if not isinstance(meta, dict):
+            continue
+        node = (meta.get("engines") or {}).get("node") if isinstance(meta.get("engines"), dict) else None
+        if isinstance(node, str) and node.strip():
+            engines[version] = node.strip()
+        size = (meta.get("dist") or {}).get("unpackedSize")
+        if isinstance(size, int):
+            sizes[version] = size
+        limits = {k: [str(x) for x in meta[k]] for k in ("os", "cpu") if isinstance(meta.get(k), list) and meta[k]}
+        if limits:
+            platforms[version] = limits
+    return {"runtime_requirements": engines or None, "sizes": sizes or None, "platforms": platforms or None}
 
 
 def parse_ls_parents(text: str, name: str) -> list[str] | None:
@@ -168,6 +190,13 @@ class NpmBackend(Backend):
     def info(self, name: str) -> PackageInfo | None:
         res = self._doc(name)
         return info_from_doc(res.data) if res.ok and isinstance(res.data, dict) else None
+
+    def runtime(self) -> tuple[str, str] | None:
+        if not hasattr(self, "_node_version"):
+            res = self.runner.run("node", ["--version"], timeout=30) if self.runner.which("node") else None
+            text = res.stdout.strip() if res is not None and res.ok else ""
+            self._node_version = text.lstrip("v") if re.match(r"^v?\d+\.\d+", text) else None
+        return ("Node.js", self._node_version) if self._node_version else None
 
     def facts(self, name: str) -> PackageFacts:
         res = self._doc(name)

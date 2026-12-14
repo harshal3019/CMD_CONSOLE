@@ -160,7 +160,8 @@ smartpm install git npm:typescript pip:requests@2.31.0
 ```
 
 smartpm then:
-1. checks each package (safety check and your policy, if you have one),
+1. checks each package (safety check, your policy, and whether it fits this machine: Python/Node
+   version, OS build, disk space, admin rights),
 2. shows a plan (what will be installed, which version, from where),
 3. asks "Proceed?". Type `y`.
 
@@ -261,6 +262,28 @@ These are on by default; you don't need to do anything.
 | Checksums | GitHub/URL downloads are checked with SHA256; a mismatch installs nothing. | - |
 
 Exact versions you ask for (`pip:requests@2.31.0`) are never changed by the cooldown.
+
+### Will it install here? (readiness)
+
+Before installing, smartpm also checks this machine. You don't need a separate command:
+`smartpm install <pkg> --dry-run` shows the result without changing anything.
+
+| Check | If it fails |
+|---|---|
+| Needs a newer Python / Node.js than you have | "latest": smartpm picks the newest version that works with yours and says so. An exact version: BLOCKED, with how to get the right Python (`uv python install 3.13`). npm: a warning. |
+| No ready-made build for this OS / CPU / Python | Only source code: WARNING, a C/C++ compiler is needed. Nothing for this OS (e.g. a macOS-only package on Windows): BLOCKED. |
+| Disk space | Not enough even for the download: BLOCKED. Low: WARNING, try `smartpm clean`. |
+| Admin rights | Chocolatey without an admin terminal: BLOCKED, open "Terminal (Admin)". apt/dnf/pacman: WARNING, run `sudo -v` first. |
+
+Example:
+
+```text
+> smartpm install pip:sphinx@9.2.0 --dry-run
+error: Won't install pypi:sphinx: 9.2.0 needs Python >=3.13; you have 3.12.
+hint: Install Python 3.13 (uv python install 3.13 ...) (or try anyway: smartpm install ... --force)
+```
+
+The exit code is 2 (blocked). A picture of all checks: [FLOWS.md, section 3](FLOWS.md#3-readiness-will-it-install-here).
 
 ---
 

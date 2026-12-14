@@ -8,9 +8,19 @@ All notable changes to smartpm. Versions follow [Semantic Versioning](https://se
 - `smartpm doctor` warns when the `smartpm` command itself is not on PATH (common after
   `pip install --user`: "'smartpm' is not recognized"), and `smartpm doctor --fix-path` adds its
   folder to the user PATH (Windows, no admin; Linux/macOS print the line to add).
+- Readiness checks before every install (also shown by `--dry-run`): does the package need a
+  Python/Node.js version you don't have, is there a ready-made build for this OS/CPU/Python (or
+  only source code that needs a compiler), is there enough disk space, and are admin/sudo rights
+  needed. When you ask for "latest", smartpm picks the newest version that fits your Python;
+  an exact version that can't work here is blocked with the fix (`--force` tries anyway).
+
+### Fixed
+- `smartpm serve` no longer resets the connection when it rejects a request before reading its body.
 
 ### Docs
 - Manual: a "'smartpm' is not recognized" section, pipx setup, SmartScreen note for the exe.
+- `docs/FLOWS.md`: 10 flow diagrams (install, readiness, rollback, apply, setup, bundles, serve,
+  clean, release), with PNG copies in `docs/images/flows/`.
 
 ## 0.1.0 - first release
 

@@ -91,6 +91,25 @@ def release_dates(data: dict) -> dict[str, str]:
     return out
 
 
+def per_version(data: dict) -> tuple[dict[str, str], dict[str, int], dict[str, list[str]]]:
+    """(requires_python, largest file size, file names) per version, ignoring yanked files."""
+    requires: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    files: dict[str, list[str]] = {}
+    for version, entries in (data.get("releases") or {}).items():
+        live = [f for f in entries or [] if not f.get("yanked")]
+        if not live:
+            continue
+        files[version] = [f["filename"] for f in live if f.get("filename")]
+        spec = next((f.get("requires_python") for f in live if f.get("requires_python")), None)
+        if spec:
+            requires[version] = spec
+        known = [f["size"] for f in live if isinstance(f.get("size"), int)]
+        if known:
+            sizes[version] = max(known)
+    return requires, sizes, files
+
+
 def info_from_json(data: dict) -> PackageInfo:
     """Build PackageInfo from a PyPI JSON API document."""
     info = data.get("info") or {}
@@ -118,6 +137,7 @@ def facts_from_json(data: dict) -> PackageFacts:
     ]
     vulns = [v.get("id") for v in data.get("vulnerabilities") or [] if v.get("id")]
     info = data.get("info") or {}
+    requires, sizes, files = per_version(data)
     return PackageFacts(
         exists=True,
         latest_version=info.get("version") or None,
@@ -128,6 +148,9 @@ def facts_from_json(data: dict) -> PackageFacts:
         deprecated=bool(info.get("yanked")) or None,
         license=pypi_license(info),
         release_dates=release_dates(data),
+        runtime_requirements=requires or None,
+        sizes=sizes or None,
+        files=files or None,
     )
 
 
@@ -228,6 +251,29 @@ class PypiBackend(Backend):
         ]
 
     # ----- hardware-aware builds ------------------------------------------
+    def _python_facts(self) -> tuple[str, str, str] | None:
+        """(version, cp tag, platform) of the Python that will install; asked once."""
+        if not hasattr(self, "_py_facts"):
+            python = self._python()
+            res = self.runner.run(python, ["-c", "import platform, sys, sysconfig; print(platform.python_version(), "
+                                           "f'cp{sys.version_info[0]}{sys.version_info[1]}', sysconfig.get_platform())"],
+                                  timeout=60) if python else None
+            parts = res.stdout.split() if res is not None and res.ok else []
+            self._py_facts = (parts[0], parts[1], parts[2]) if len(parts) == 3 and parts[1].startswith("cp") else None
+        return self._py_facts
+
+    def runtime(self) -> tuple[str, str] | None:
+        facts = self._python_facts()
+        return ("Python", facts[0]) if facts else None
+
+    def build_target(self) -> tuple[str, str] | None:
+        facts = self._python_facts()
+        return (facts[1], facts[2]) if facts else None
+
+    def install_root(self) -> str | None:
+        python = self._python()
+        return str(Path(python).parent) if python and os.path.isabs(python) else None
+
     def _target_python(self) -> tuple[str, str] | None:
         """(``cp313``, ``win-amd64``) of the Python that will install, or None if it can't be asked."""
         python = self._python()

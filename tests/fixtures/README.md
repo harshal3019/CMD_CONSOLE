@@ -58,3 +58,14 @@ Pipeline tests build their own zip/tar archives at test time; no release binarie
 npm, gem, apt, dnf, pacman, Chocolatey and Scoop dependents are tested with inline samples in each
 tool's documented format (npm has no global packages on the capture machine; the others are not installed there).
 Claude API replies are built in the tests in the documented Messages API shape.
+
+## Readiness captures (2026-12-14, trimmed)
+
+Real registry responses, cut down to the versions and files the readiness tests use; maintainer
+emails removed.
+
+| File | Source | Used for |
+|---|---|---|
+| `pypi/numpy_trimmed.json` | `https://pypi.org/pypi/numpy/json` (1.26.4, 2.2.6, 2.5.5: some wheels + sdists) | `requires_python`, wheel tags, sdist-only builds, version pick |
+| `npm/packument_eslint_trimmed.json` | `https://registry.npmjs.org/eslint` (8.57.1, 10.17.0) | `engines.node` ranges |
+| `npm/packument_fsevents_trimmed.json` | `https://registry.npmjs.org/fsevents` (2.3.3) | `os: ["darwin"]` block |

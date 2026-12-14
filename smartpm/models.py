@@ -105,6 +105,14 @@ class PackageFacts:
     release_dates: dict[str, str] | None = None
     #: The latest version runs install scripts (npm preinstall/install/postinstall); None = unknown.
     install_scripts: bool | None = None
+    #: version -> runtime it needs, e.g. ``{"2.5.5": ">=3.12"}`` (PyPI requires_python, npm engines.node).
+    runtime_requirements: dict[str, str] | None = None
+    #: version -> download size in bytes (largest file for PyPI, unpacked size for npm).
+    sizes: dict[str, int] | None = None
+    #: version -> file names (PyPI wheels and sdists: which OS/Python builds exist).
+    files: dict[str, list[str]] | None = None
+    #: version -> {"os": [...], "cpu": [...]} an npm package is limited to (npm os/cpu fields).
+    platforms: dict[str, dict[str, list[str]]] | None = None
 
 
 @dataclass

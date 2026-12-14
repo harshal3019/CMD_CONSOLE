@@ -363,13 +363,24 @@ def install(
         ref = ref_of(raw, project)
         backend, name, report = engine.check(ref)
         plan = backend.plan(name, ref.version)
+        chosen = ref.version
         if ref.version is None and plan.action == "install":
             pick = engine.cooldown(backend, report.facts)
             if pick.version:
+                chosen = pick.version
                 plan = backend.plan(name, pick.version)
             if pick.note:
                 plan.notes.append(("WARNING: " if pick.blocked else "") + pick.note)
-        script_note = engine.script_note(backend, name, report.facts)
+        ready = None
+        if plan.action != "noop":
+            ready = engine.readiness(backend, name, chosen, report.facts, explicit=ref.version is not None)
+            if ready.version and ready.version != chosen:
+                notes_so_far = plan.notes
+                plan = backend.plan(name, ready.version)
+                plan.notes[:0] = notes_so_far
+            plan.notes.extend(ready.notes())
+        would_block = bool(ready and ready.blocked and not force)
+        script_note = None if would_block else engine.script_note(backend, name, report.facts)
         if script_note:
             plan.notes.append(script_note)
         label = f"{backend.name}:{name}"
@@ -377,10 +388,19 @@ def install(
             print_safety(label, report)
             console.print(f"  plan: {plan.action} {plan.from_version or '-'} -> {plan.to_version or 'latest'}", markup=False)
             for note in plan.notes:
-                console.print(f"  [yellow]{escape(note)}[/yellow]" if note.startswith("WARNING") else f"  note: {escape(note)}")
+                if note.startswith("BLOCKED"):
+                    if dry_run or not would_block:
+                        console.print(f"  [red]{escape(note)}[/red]")
+                else:
+                    console.print(f"  [yellow]{escape(note)}[/yellow]" if note.startswith("WARNING") else f"  note: {escape(note)}")
         if dry_run:
-            outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}",
-                                          safety=report, skipped=True, notes=plan.notes))
+            if would_block:
+                message, _fix = ready.block_message()  # type: ignore[union-attr]
+                outcomes.append(ActionOutcome(backend.name, name, "install", False, plan.from_version, plan.to_version,
+                                              f"dry-run: would not install: {message}", safety=report, blocked=True, notes=plan.notes))
+            else:
+                outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}",
+                                              safety=report, skipped=True, notes=plan.notes))
             continue
         if report.policy:
             blocked = True

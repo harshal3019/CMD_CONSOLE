@@ -106,6 +106,12 @@ class ChocoBackend(Backend):
         except ValueError:
             return 2
 
+    def admin_problem(self) -> tuple[str, str, bool] | None:
+        if is_admin():
+            return None
+        return ("Chocolatey installs need an elevated terminal, and this one is not.",
+                "Open 'Terminal (Admin)' (right-click Start -> Terminal (Admin)) and run the command there.", True)
+
     def _act(self, args: list[str]) -> OpResult:
         if not is_admin():
             return OpResult(

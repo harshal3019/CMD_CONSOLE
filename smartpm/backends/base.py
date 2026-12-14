@@ -86,6 +86,30 @@ class Backend(ABC):
             self._hw = hardware.detect(self.runner)
         return self._hw
 
+    # ----- install readiness (smartpm.readiness) -------------------------------
+    def runtime(self) -> tuple[str, str] | None:
+        """(runtime name, version) packages of this ecosystem run on, e.g. ("Python", "3.13.0"); None = n/a or unknown."""
+        return None
+
+    def build_target(self) -> tuple[str, str] | None:
+        """(python tag, platform) the native tool installs builds for, e.g. ("cp313", "win-amd64"); PyPI only."""
+        return None
+
+    def install_root(self) -> str | None:
+        """A folder on the drive packages are written to (for the free-space check); None = the home folder."""
+        return None
+
+    def admin_problem(self) -> tuple[str, str, bool] | None:
+        """(problem, fix, blocks) when installing needs rights this session lacks; None = fine."""
+        if not self.needs_root or sys.platform == "win32":
+            return None
+        from smartpm.platform import is_admin
+
+        if is_admin():
+            return None
+        return ("Needs root: smartpm runs the tool through `sudo -n`, which fails if sudo asks for a password.",
+                "Run `sudo -v` first (then smartpm can use sudo), or: sudo smartpm ...", False)
+
     def hardware_notes(self, name: str) -> list[str]:
         """Notes about GPU support for ``name`` on this machine (empty for most packages)."""
         from smartpm import accel

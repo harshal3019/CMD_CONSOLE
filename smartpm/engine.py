@@ -11,6 +11,7 @@ from smartpm.db import HistoryEntry, StateDB
 from smartpm.errors import BlockedError, SmartpmError
 from smartpm.models import OpResult, PackageRef, Plan, Verdict
 from smartpm.policy import Policy
+from smartpm.readiness import Readiness, assess
 from smartpm.safety import SafetyChecker, SafetyReport
 from smartpm.supply import DEFAULT_COOLDOWN_DAYS, CooldownPick, cooldown_pick, scripts_allowed
 from smartpm.versions import compare_versions
@@ -84,6 +85,8 @@ class Engine:
         self.cooldown_override: int | None = None
         #: --allow-scripts: let npm run install scripts for this command.
         self.allow_scripts_override = False
+        #: Free-space probe for the readiness check (tests replace it); None = the real disk.
+        self.free_bytes = None
 
     # ----- supply-chain settings ----------------------------------------------------
     @property
@@ -97,6 +100,12 @@ class Engine:
         if not backend.publishes_dates:
             return CooldownPick()
         return cooldown_pick(facts, self.cooldown_days)
+
+    def readiness(self, backend: Backend, name: str, version: str | None, facts, explicit: bool) -> Readiness:
+        """Does ``name`` (at ``version``; None = latest) fit this machine? See smartpm.readiness."""
+        if self.free_bytes is not None:
+            return assess(backend, name, version, facts, explicit, free_bytes=self.free_bytes)
+        return assess(backend, name, version, facts, explicit)
 
     def scripts_allowed(self, backend: Backend, name: str) -> bool:
         return scripts_allowed(backend.name, name, self.policy.npm_scripts, self.policy.allow_scripts, self.allow_scripts_override)
@@ -289,6 +298,17 @@ class Engine:
                 version, want = pick.version, backend.canonical_version(pick.version)
                 self._policy_block("install", backend, name, self.policy.check_ref(backend.name, name, want))
                 notes.append(pick.note)  # type: ignore[arg-type]
+        ready = self.readiness(backend, name, version, report.facts, explicit=ref.version is not None)
+        if ready.version != version and ready.version is not None:
+            version, want = ready.version, backend.canonical_version(ready.version)
+            self._policy_block("install", backend, name, self.policy.check_ref(backend.name, name, want))
+        notes.extend(n for n in ready.notes() if not n.startswith("BLOCKED"))
+        if ready.blocked and not force:
+            message, fix = ready.block_message()
+            self._history("install", backend.name, name, before, None, "blocked", message, scope=backend.scope)
+            raise BlockedError(f"Won't install {backend.name}:{name}: {message}",
+                               hint=(f"{fix[0].upper()}{fix[1:]}" if fix else "") +
+                               f" (or try anyway: smartpm install {backend.name}:{name} --force)")
         self._prepare(backend, name)
         result = backend.install(name, version)
         outcome = self._record("install", backend, name, before, result, expected=want)

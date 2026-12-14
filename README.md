@@ -19,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**All seven phases complete** (latest: Phase 7, differentiators: `setup`, hardware-aware installs, supply-chain safety, SBOM, `upgrade --explain`, offline bundles, `clean`, `serve`). 19 backends:
+**All seven phases complete, released as 0.1.0 on [PyPI](https://pypi.org/project/smartpm/)** (latest: Phase 7, differentiators: `setup`, hardware-aware installs, supply-chain safety, SBOM, `upgrade --explain`, offline bundles, `clean`, `serve`). 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -487,6 +487,20 @@ installed (the requested or latest version), so old advisories do not taint the 
 | Registry unreachable | CAUTION ("unknown", never assumed safe) |
 
 BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`).
+
+## Readiness: will it install here?
+
+After the safety check and policy, every `install` (and `--dry-run`) checks this machine:
+
+| Check | Result |
+|---|---|
+| `requires_python` (PyPI) / `engines.node` (npm) vs. your Python/Node | "latest": the newest fitting version is picked, with a note. Exact PyPI version: **BLOCK** + fix. npm: warning |
+| Wheel for this Python/OS/CPU (PyPI), `os`/`cpu` fields (npm) | sdist only: warning (needs a compiler). No build for this OS: **BLOCK** |
+| Free disk space vs. package size | below download size: **BLOCK**; tight: warning |
+| Admin / sudo (Chocolatey, apt, dnf, pacman) | Chocolatey not elevated: **BLOCK**; no cached sudo: warning |
+
+Unknown facts never block. `--force` installs anyway. Diagrams of every flow:
+[docs/FLOWS.md](docs/FLOWS.md).
 
 ## Architecture
 

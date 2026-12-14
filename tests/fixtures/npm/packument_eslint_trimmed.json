@@ -1,0 +1,105 @@
+{
+ "name": "eslint",
+ "dist-tags": {
+  "latest": "10.17.0"
+ },
+ "time": {
+  "created": "2013-07-04T17:01:29.347Z",
+  "modified": "2026-12-11T19:40:36.339Z",
+  "10.17.0": "2026-12-11T19:40:36.107Z",
+  "8.57.1": "2024-09-16T15:20:44.208Z"
+ },
+ "maintainers": [
+  {
+   "name": "openjsfoundation"
+  }
+ ],
+ "license": "MIT",
+ "versions": {
+  "10.17.0": {
+   "name": "eslint",
+   "version": "10.17.0",
+   "license": "MIT",
+   "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
+   },
+   "dist": {
+    "unpackedSize": 2990121,
+    "fileCount": 423,
+    "tarball": "https://registry.npmjs.org/eslint/-/eslint-10.17.0.tgz"
+   },
+   "scripts": {
+    "fmt": "prettier --write .",
+    "lint": "node Makefile.js lint",
+    "test": "node Makefile.js test",
+    "lint:fix": "node Makefile.js lint -- fix",
+    "test:cli": "mocha",
+    "fmt:check": "prettier --check .",
+    "test:fuzz": "node Makefile.js fuzz",
+    "test:pnpm": "cd tests/pnpm && node check.js && pnpm install && pnpm exec tsc",
+    "build:site": "node Makefile.js gensite",
+    "lint:types": "attw --pack",
+    "test:types": "tsc -p tests/lib/types/tsconfig.json && npm run test:types --workspaces --if-present",
+    "lint:unused": "knip",
+    "test:emfile": "node tools/check-emfile-handling.js",
+    "build:readme": "node tools/update-readme.js",
+    "lint:docs:js": "node Makefile.js lintDocsJS",
+    "test:browser": "node Makefile.js cypress",
+    "build:webpack": "node Makefile.js webpack",
+    "test:ecosystem": "node tools/test-ecosystem/index.mjs",
+    "test:types:5.3": "npx -p typescript@5.3 -y -- tsc -p tsconfig.types-legacy.json",
+    "test:types:5.x": "npx -p typescript@5.x -y -- tsc -p tsconfig.types.json",
+    "test:types:7.x": "npx -p @typescript/native-preview@latest -y -- tsgo -p tsconfig.types.json",
+    "test:types:all": "npm run test:types && npm run test:types:5.3 && npm run test:types:5.x && npm run test:types:7.x",
+    "lint:rule-types": "node tools/update-rule-type-headers.js --check",
+    "release:publish": "node Makefile.js publishRelease",
+    "lint:fix:docs:js": "node Makefile.js lintDocsJS -- fix",
+    "test:performance": "node Makefile.js perf",
+    "build:rules-index": "node Makefile.js generateRuleIndexPage",
+    "release:generate:rc": "node Makefile.js generatePrerelease -- rc",
+    "release:generate:beta": "node Makefile.js generatePrerelease -- beta",
+    "test:ecosystem:update": "node tools/test-ecosystem/update.mjs",
+    "release:generate:alpha": "node Makefile.js generatePrerelease -- alpha",
+    "build:docs:update-links": "node tools/fetch-docs-links.js",
+    "lint:docs:rule-examples": "node Makefile.js checkRuleExamples",
+    "release:generate:latest": "node Makefile.js generateRelease -- latest",
+    "release:generate:maintenance": "node Makefile.js generateRelease -- maintenance"
+   }
+  },
+  "8.57.1": {
+   "name": "eslint",
+   "version": "8.57.1",
+   "license": "MIT",
+   "engines": {
+    "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
+   },
+   "dist": {
+    "unpackedSize": 3042582,
+    "fileCount": 408,
+    "tarball": "https://registry.npmjs.org/eslint/-/eslint-8.57.1.tgz"
+   },
+   "scripts": {
+    "lint": "node Makefile.js lint",
+    "test": "node Makefile.js test",
+    "lint:fix": "node Makefile.js lint -- fix",
+    "test:cli": "mocha",
+    "test:fuzz": "node Makefile.js fuzz",
+    "build:site": "node Makefile.js gensite",
+    "build:readme": "node tools/update-readme.js",
+    "lint:docs:js": "node Makefile.js lintDocsJS",
+    "build:webpack": "node Makefile.js webpack",
+    "release:publish": "node Makefile.js publishRelease",
+    "lint:fix:docs:js": "node Makefile.js lintDocsJS -- fix",
+    "test:performance": "node Makefile.js perf",
+    "release:generate:rc": "node Makefile.js generatePrerelease -- rc",
+    "release:generate:beta": "node Makefile.js generatePrerelease -- beta",
+    "release:generate:alpha": "node Makefile.js generatePrerelease -- alpha",
+    "build:docs:update-links": "node tools/fetch-docs-links.js",
+    "lint:docs:rule-examples": "node Makefile.js checkRuleExamples",
+    "release:generate:latest": "node Makefile.js generateRelease -- latest",
+    "release:generate:maintenance": "node Makefile.js generateRelease -- maintenance"
+   },
+   "deprecated": "This version is no longer supported. Please see https://eslint.org/version-support for other options."
+  }
+ }
+}

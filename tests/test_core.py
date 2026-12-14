@@ -202,7 +202,12 @@ def test_catalog_ids_are_well_formed():
 def test_recommend_prefers_available_manager(monkeypatch):
     from smartpm.backends import base
 
+    from smartpm.backends.pypi import PypiBackend
+
     monkeypatch.setattr(base.sys, "platform", "win32")  # Scoop only exists on Windows
+    # pip looks for the real python with shutil.which, which breaks on a real Linux host while
+    # sys.platform pretends to be win32; keep it out of this test.
+    monkeypatch.setattr(PypiBackend, "_python", lambda self: None)
     registry = Registry(runner=FakeRunner(["scoop"]), http=FakeHttp())
     recs = recommend("git", registry).recommendations
     assert recs[0].task == "version control"

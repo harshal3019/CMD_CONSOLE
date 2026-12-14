@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -131,6 +132,11 @@ def test_go_info_and_facts_with_go_tool():
     assert facts.first_release == "2019-06-12" and facts.latest_release == "2026-10-14"
 
 
+WINDOWS_CAPTURE = pytest.mark.skipif(
+    sys.platform != "win32", reason="go fixtures were captured on Windows (C:\\ paths)")
+
+
+@WINDOWS_CAPTURE
 def test_go_bin_dir_and_installed(monkeypatch):
     monkeypatch.delenv("GOBIN", raising=False)
     runner = FakeRunner(["go"], {
@@ -153,6 +159,7 @@ def test_go_commands(monkeypatch):
     assert runner.calls[-1] == ["go", "install", "github.com/junegunn/fzf@latest"]
 
 
+@WINDOWS_CAPTURE
 def test_go_uninstall_removes_only_matching_binary(tmp_path, monkeypatch):
     fzf, gopls = tmp_path / "fzf.exe", tmp_path / "gopls.exe"
     fzf.write_bytes(b"x")
@@ -304,7 +311,10 @@ def test_conda_pin_replaces_existing_pin():
 
 
 @pytest.mark.parametrize("cls", [CargoBackend, GoBackend, GemBackend, CondaBackend])
-def test_install_hints_and_metadata(cls):
+def test_install_hints_and_metadata(cls, monkeypatch):
     b = cls(FakeRunner([]), FakeHttp())
     assert b.kind == "library" and b.install_hint and b.fallback_locations()
-    assert b.unavailable_reason() is not None  # nothing on PATH in this fake
+    # Nothing on PATH in this fake; the real standard locations (e.g. ~/.cargo/bin on CI
+    # runners, which do have cargo and gem) must not count either.
+    monkeypatch.setattr(b, "fallback_locations", lambda: [])
+    assert b.unavailable_reason() is not None

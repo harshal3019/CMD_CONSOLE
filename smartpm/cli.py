@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-import platform
 import sys
 from typing import Any, Callable, Optional
 
@@ -23,8 +22,7 @@ from smartpm.errors import EXIT_BLOCKED, EXIT_FAILED, EXIT_PARTIAL, BlockedError
 from smartpm import fileformat, setupfile
 from smartpm.policy import load_policy
 from smartpm.models import Verdict, to_dict
-from smartpm.paths import data_dir, db_path
-from smartpm.platform import is_admin, powershell_execution_policy
+from smartpm.paths import db_path
 from smartpm import insight, selfupdate
 from smartpm.llm import ClaudeAdvisor
 from smartpm.recommend import recommend as rank
@@ -234,25 +232,11 @@ def doctor(
         else:
             console.print(note, markup=False)
         return
+    from smartpm import status
+
     engine = engine_factory()
-    rows = []
-    for b in engine.registry.all():
-        supported = b.supported_platform()
-        avail = supported and b.available()
-        stale_path = avail and not b.on_path()
-        hint = None if avail or not supported else b.install_hint
-        if stale_path:
-            hint = f"Found at {b.tool_command()} but not on PATH. Open a new terminal (smartpm works meanwhile)."
-        rows.append({
-            "ecosystem": b.name, "display": b.display, "kind": b.kind,
-            "supported": supported, "available": avail, "on_path": (not stale_path) if avail else None,
-            "version": b.tool_version() if avail else None,
-            "hint": hint,
-        })
-    env = {
-        "smartpm": __version__, "python": platform.python_version(), "os": platform.platform(),
-        "admin": is_admin(), "execution_policy": powershell_execution_policy(), "data_dir": str(data_dir()),
-    }
+    rows = status.backend_rows(engine)
+    env = status.environment()
     if STATE["json"]:
         emit_json({"environment": env, "command": me.as_dict(), "backends": rows})
         return
@@ -978,6 +962,43 @@ def serve_cmd(
         console.print(f"smartpm API on {url}  (token: smartpm serve --show-token; Ctrl+C stops)", markup=False)
         if new_token:
             console.print("A new token was created; update your clients.", markup=False, style="yellow")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+#: Opens the dashboard in the default browser. Tests replace it.
+open_browser: Callable[[str], Any] = lambda url: __import__("webbrowser").open(url)
+
+
+@app.command("dashboard")
+@handle_errors
+def dashboard_cmd(
+    port: int = typer.Option(0, "--port", min=0, max=65535, help="Port on 127.0.0.1 (0 = any free port)."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Only print the link; don't open a browser."),
+) -> None:
+    """Open a dashboard in your browser: package managers, installed, updates, history; install with a confirm step."""
+    import secrets
+
+    from smartpm import serve
+
+    token = secrets.token_urlsafe(32)  # new for every run; nothing to steal once smartpm stops
+    server = serve.make_server(serve.Api(engine_factory), token, port, page=serve.dashboard_page())
+    url = f"http://127.0.0.1:{server.server_address[1]}/#t={token}"
+    if STATE["json"]:
+        emit_json({"url": url})
+        sys.stdout.flush()
+    else:
+        console.print("smartpm dashboard (only this computer can open it; Ctrl+C stops it):", markup=False)
+        console.print(url, markup=False, soft_wrap=True)
+    if not no_browser:
+        try:
+            open_browser(url)
+        except Exception:  # no browser: the printed link still works
+            pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:

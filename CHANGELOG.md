@@ -2,6 +2,17 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `smartpm dashboard`: a browser dashboard on 127.0.0.1 with Overview (package managers, counts,
+  recent changes), Find & install (by name, by task, exact references), Installed (filter,
+  uninstall), Updates (update one or several) and History (undo). Every change is shown as a plan
+  first and needs Confirm; a new private key is made for each run.
+- API (`serve` and the dashboard): `/v1/overview`, `/v1/installed`, `/v1/outdated`, `/v1/search`,
+  `/v1/pins`, and `rollback` plans (`{"action": "rollback", "history_id": N}`). Install plans now
+  include the readiness checks.
+
 ## 0.1.1 - 2026-12-14
 
 ### Added

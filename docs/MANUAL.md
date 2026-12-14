@@ -6,6 +6,7 @@ reference (every option, the architecture, how each feature was tested) see the
 
 - [1. Install smartpm](#1-install-smartpm)
 - [2. First run](#2-first-run)
+- [2a. The dashboard (everything in your browser)](#2a-the-dashboard-everything-in-your-browser)
 - [3. Naming packages](#3-naming-packages)
 - [4. Everyday commands](#4-everyday-commands)
 - [5. Undo, pins and history](#5-undo-pins-and-history)
@@ -122,6 +123,34 @@ smartpm check pip:requests       # safety verdict: ALLOW / CAUTION / BLOCK
 smartpm list                     # everything installed, all managers
 smartpm outdated                 # what can be upgraded
 ```
+
+---
+
+## 2a. The dashboard (everything in your browser)
+
+Prefer buttons to commands? Run:
+
+```powershell
+smartpm dashboard
+```
+
+Your browser opens a page (only this computer can open it) with five tabs:
+
+| Tab | What you see and do |
+|---|---|
+| Overview | Which package managers are ready or missing (with the command to add one, and a Copy button), how many packages are installed, how many updates are waiting, the last changes |
+| Find & install | Search by name, find software by task ("pdf editor"), or type exact references (`winget:7zip.7zip pip:requests@2.31.0`). **Check** shows the safety verdict; **Install** shows the plan |
+| Installed | Everything installed by every manager, with a filter and **Uninstall** |
+| Updates | Every available update; tick several and click **Update selected** (up to 20), pinned packages are left alone |
+| History | Every change smartpm made, with **Undo** |
+
+Every button first shows a **plan**: what will change, the safety verdict, and whether it fits this
+computer (Python version, OS, disk space, admin rights). Nothing changes until you click
+**Confirm**. Something that can't work here shows "won't do" with the reason and the fix.
+
+Keep the terminal window open while you use the page; **Ctrl+C** there stops the dashboard. The
+link contains a one-time key, so it stops working when smartpm stops; run `smartpm dashboard`
+again for a new one. `--no-browser` only prints the link; `--port 8800` picks a fixed port.
 
 ---
 

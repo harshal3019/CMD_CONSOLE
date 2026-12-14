@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smartpm dashboard</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6675; --line: #e2e5ea;
+  --accent: #2f6fde; --accent-soft: #e8f0fd; --ok: #1f8a4c; --ok-soft: #e5f5ec;
+  --warn: #a5650b; --warn-soft: #fdf3e1; --bad: #c4352b; --bad-soft: #fbe9e7; --chip: #eef0f3;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1b1f27; --text: #e5e8ee; --muted: #9aa3b2; --line: #2c323d;
+    --accent: #6c9eff; --accent-soft: #1e2a44; --ok: #4cc283; --ok-soft: #173326;
+    --warn: #e0a64a; --warn-soft: #3a2c14; --bad: #f07067; --bad-soft: #3d1c1a; --chip: #262b35;
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+header h1 span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+.envline { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
+.envline b { color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+nav { display: flex; gap: 4px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+nav button { border: 0; background: none; color: var(--muted); padding: 11px 14px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+nav button .count { background: var(--chip); color: var(--muted); border-radius: 10px; padding: 0 7px; margin-left: 6px; font-size: 12px; }
+main { padding: 20px 24px 60px; max-width: 1280px; margin: 0 auto; }
+section.tab { display: none; } section.tab.active { display: block; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 16px; }
+.panel h2 { font-size: 15px; margin: 0 0 12px; font-weight: 650; }
+.panel h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow); }
+.stat .label { color: var(--muted); font-size: 12.5px; }
+.stat .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+.stat .sub { color: var(--muted); font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.mgr { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mgr .top { display: flex; align-items: center; gap: 8px; }
+.mgr .name { font-weight: 600; }
+.mgr .ver, .mgr .hint { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mgr .hint code { font-family: var(--mono); font-size: 11.5px; }
+.mgr.na { opacity: .55; }
+.badge { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.b-ok { background: var(--ok-soft); color: var(--ok); }
+.b-warn { background: var(--warn-soft); color: var(--warn); }
+.b-bad { background: var(--bad-soft); color: var(--bad); }
+.b-mute { background: var(--chip); color: var(--muted); }
+.b-info { background: var(--accent-soft); color: var(--accent); }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+input[type=text], select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 0; }
+input[type=text] { flex: 1; min-width: 200px; }
+input[type=text]:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+button.btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 7px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+button.btn:hover { border-color: var(--accent); }
+button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.btn.danger { color: var(--bad); }
+button.btn.small { padding: 3px 9px; font-size: 12.5px; }
+button.btn:disabled { opacity: .5; cursor: not-allowed; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); color: var(--muted); font: inherit; padding: 6px 12px; cursor: pointer; }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.ref { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+td.actions { text-align: right; white-space: nowrap; }
+td.actions button + button { margin-left: 6px; }
+td.desc { color: var(--muted); }
+.tablewrap { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.empty { color: var(--muted); padding: 18px; text-align: center; }
+.loading { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.muted { color: var(--muted); }
+.arrow { color: var(--muted); margin: 0 4px; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; }
+@keyframes s { to { transform: rotate(360deg); } }
+dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(640px, 94vw); background: var(--panel); color: var(--text); box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+dialog::backdrop { background: rgba(10, 14, 20, .45); }
+.dlg-h { padding: 16px 20px 8px; font-size: 16px; font-weight: 650; }
+.dlg-b { padding: 4px 20px 8px; max-height: 60vh; overflow: auto; }
+.dlg-f { padding: 12px 20px 16px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; border-top: 1px solid var(--line); }
+.dlg-f .muted { margin-right: auto; font-size: 12.5px; }
+.item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.item .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.item .ref { font-family: var(--mono); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.item ul { margin: 6px 0 0; padding-left: 18px; }
+.item li { margin: 2px 0; }
+.item li.bad { color: var(--bad); } .item li.warn { color: var(--warn); }
+.say { background: var(--accent-soft); color: var(--text); border-radius: 8px; padding: 8px 12px; margin: 6px 0 4px; }
+#toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 10; max-width: min(420px, 90vw); }
+.toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+.toast.bad { border-left-color: var(--bad); } .toast.ok { border-left-color: var(--ok); }
+.toast .hint { color: var(--muted); font-size: 12.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.gate { max-width: 560px; margin: 80px auto; text-align: center; }
+.gate code { font-family: var(--mono); background: var(--chip); padding: 2px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>smartpm <span id="ver"></span></h1>
+  <div class="envline" id="env"></div>
+  <div class="spacer"></div>
+  <button class="btn" id="refresh" title="Load everything again">Refresh</button>
+</header>
+<nav id="tabs">
+  <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="find">Find &amp; install</button>
+  <button data-tab="installed">Installed<span class="count" id="c-installed">-</span></button>
+  <button data-tab="updates">Updates<span class="count" id="c-updates">-</span></button>
+  <button data-tab="history">History</button>
+</nav>
+<main>
+  <div id="gate" class="gate" hidden>
+    <h2>Open the link from smartpm</h2>
+    <p class="muted">This page needs the private link that <code>smartpm dashboard</code> prints (it ends with <code>#t=...</code>).
+      Run <code>smartpm dashboard</code> again if you closed it.</p>
+  </div>
+
+  <section class="tab active" id="tab-overview">
+    <div class="stats" id="stats"></div>
+    <div class="panel">
+      <h2>Package managers <small>what smartpm can use on this computer</small></h2>
+      <div class="grid" id="managers"></div>
+    </div>
+    <div class="panel">
+      <h2>Recent changes <small>undo any of them from the History tab</small></h2>
+      <div id="recent"></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-find">
+    <div class="panel">
+      <div class="toolbar">
+        <div class="seg" id="mode">
+          <button data-mode="search" class="on">By name</button>
+          <button data-mode="task">By task</button>
+          <button data-mode="ref">Exact reference</button>
+        </div>
+      </div>
+      <form class="toolbar" id="findform" autocomplete="off">
+        <input type="text" id="q" placeholder="Name, e.g. 7zip">
+        <select id="q-eco"><option value="">All managers</option></select>
+        <button class="btn primary" type="submit" id="q-go">Search</button>
+      </form>
+      <div id="find-help" class="muted"></div>
+      <div id="find-out"></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-installed">
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="inst-filter" placeholder="Filter installed packages">
+        <select id="inst-eco"><option value="">All managers</option></select>
+        <button class="btn" id="inst-reload">Reload</button>
+      </div>
+      <div class="loading" id="inst-loading"></div>
+      <div class="tablewrap"><table><thead><tr><th>Package</th><th>Version</th><th>Manager</th><th></th></tr></thead>
+        <tbody id="inst-body"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-updates">
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="upd-filter" placeholder="Filter updates">
+        <button class="btn primary" id="upd-selected" disabled>Update selected</button>
+        <button class="btn" id="upd-reload">Reload</button>
+      </div>
+      <div class="loading" id="upd-loading"></div>
+      <div class="tablewrap"><table><thead><tr><th><input type="checkbox" id="upd-all" title="Select all shown (max 20)"></th><th>Package</th><th>Installed</th><th>New</th><th></th></tr></thead>
+        <tbody id="upd-body"></tbody></table></div>
+      <p class="muted">Pinned packages are never updated. Each update is shown as a plan first; nothing changes until you confirm.</p>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-history">
+    <div class="panel">
+      <div class="toolbar"><span class="muted">Every change smartpm made, newest first.</span><div class="spacer"></div><button class="btn" id="hist-reload">Reload</button></div>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>When (UTC)</th><th>Action</th><th>Package</th><th>Version</th><th>Status</th><th></th></tr></thead>
+        <tbody id="hist-body"></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <div class="dlg-h" id="dlg-title"></div>
+  <div class="dlg-b" id="dlg-body"></div>
+  <div class="dlg-f"><span class="muted" id="dlg-note"></span>
+    <button class="btn" id="dlg-cancel">Cancel</button>
+    <button class="btn primary" id="dlg-ok">Confirm</button>
+  </div>
+</dialog>
+<div id="toasts"></div>
+
+<script>
+"use strict";
+// ----- token: from the link smartpm printed (#t=...), kept only for this browser tab -----
+const fromHash = new URLSearchParams(location.hash.slice(1)).get("t");
+if (fromHash) { sessionStorage.setItem("smartpm-token", fromHash); history.replaceState(null, "", location.pathname); }
+const TOKEN = sessionStorage.getItem("smartpm-token");
+
+const $ = (id) => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k instanceof Node ? k : String(k));
+  return n;
+}
+const badge = (text, kind) => el("span", { class: "badge b-" + kind, text });
+
+class ApiFail extends Error { constructor(msg, hint, status) { super(msg); this.hint = hint; this.status = status; } }
+async function api(path, body) {
+  const opts = { headers: { Authorization: "Bearer " + TOKEN }, cache: "no-store" };
+  if (body !== undefined) { opts.method = "POST"; opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  let res;
+  try { res = await fetch(path, opts); } catch (e) { throw new ApiFail("smartpm is not running any more.", "Start it again: smartpm dashboard", 0); }
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* empty */ }
+  if (!res.ok) throw new ApiFail(data.error || ("HTTP " + res.status), data.hint, res.status);
+  return data;
+}
+function toast(msg, kind, hint) {
+  const t = el("div", { class: "toast " + (kind || "") }, el("div", { text: msg }), hint ? el("div", { class: "hint", text: hint }) : null);
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), kind === "bad" ? 12000 : 6000);
+}
+const failToast = (e) => toast(e.message || String(e), "bad", e.hint);
+async function pool(items, size, fn) {
+  const queue = items.slice();
+  const workers = Array.from({ length: Math.min(size, queue.length) }, async () => { while (queue.length) await fn(queue.shift()); });
+  await Promise.all(workers);
+}
+
+// ----- state -----
+const S = { env: null, backends: [], installed: {}, outdated: {}, history: [], loaded: {}, mode: "search" };
+const available = () => S.backends.filter((b) => b.supported && b.available);
+// Managers whose "installed"/"outdated" lists make sense in a dashboard (url: and gh: are smartpm's own store).
+const listable = () => available();
+
+// ----- tabs -----
+function showTab(name) {
+  for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === name);
+  for (const s of document.querySelectorAll("section.tab")) s.classList.toggle("active", s.id === "tab-" + name);
+  if (name === "installed" && !S.loaded.installed) loadInstalled();
+  if (name === "updates" && !S.loaded.outdated) loadOutdated();
+  if (name === "history" && !S.loaded.history) loadHistory();
+}
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); });
+
+// ----- overview -----
+async function loadOverview() {
+  const o = await api("/v1/overview");
+  S.env = o.environment; S.backends = o.backends; S.pins = o.pins;
+  $("ver").textContent = o.environment.smartpm;
+  const env = $("env"); env.replaceChildren();
+  const os = (o.environment.os || "").replace(/-SP\d+$/, "");
+  env.append(el("span", {}, "OS ", el("b", { text: os })), el("span", {}, "Python ", el("b", { text: o.environment.python })),
+    el("span", {}, "Admin ", el("b", { text: o.environment.admin ? "yes" : "no" })));
+  for (const sel of [$("q-eco"), $("inst-eco")]) {
+    const keep = sel.value; sel.replaceChildren(el("option", { value: "", text: "All managers" }));
+    for (const b of available()) sel.append(el("option", { value: b.ecosystem, text: b.display || b.ecosystem }));
+    sel.value = keep;
+  }
+  const grid = $("managers"); grid.replaceChildren();
+  const order = (b) => (b.available ? 0 : b.supported ? 1 : 2);
+  for (const b of [...o.backends].sort((a, c) => order(a) - order(c))) {
+    const status = !b.supported ? badge("not for this OS", "mute") : b.available ? (b.on_path === false ? badge("ok (PATH)", "warn") : badge("ready", "ok")) : badge("missing", "warn");
+    const card = el("div", { class: "mgr" + (b.supported ? "" : " na") },
+      el("div", { class: "top" }, el("span", { class: "name", text: b.display || b.ecosystem }), el("span", { class: "spacer" }), status),
+      b.available ? el("div", { class: "ver", text: b.version || "version unknown" }) : null);
+    if (b.hint && b.supported) {
+      const hint = el("div", { class: "hint" }, b.available ? "" : "Install it: ", el("code", { text: b.hint }));
+      const copy = el("button", { class: "btn small", text: "Copy", onclick: () => navigator.clipboard.writeText(b.hint).then(() => toast("Copied: " + b.hint)) });
+      card.append(hint, el("div", {}, copy));
+    }
+    grid.append(card);
+  }
+  renderStats();
+}
+function renderStats() {
+  const ready = available().length, missing = S.backends.filter((b) => b.supported && !b.available).length;
+  const nInst = S.loaded.installed ? Object.values(S.installed).reduce((n, l) => n + l.length, 0) : null;
+  const nOut = S.loaded.outdated ? Object.values(S.outdated).reduce((n, l) => n + l.length, 0) : null;
+  const last = S.history[0];
+  const stat = (label, value, sub, tab) => el("div", { class: "stat", style: tab ? "cursor:pointer" : null, onclick: tab ? () => showTab(tab) : null },
+    el("div", { class: "label", text: label }), el("div", { class: "value", text: value }), el("div", { class: "sub", text: sub || "" }));
+  $("stats").replaceChildren(
+    stat("Package managers ready", String(ready), missing ? missing + " can be added" : "all set"),
+    stat("Installed packages", nInst === null ? "..." : String(nInst), "across all managers", "installed"),
+    stat("Updates available", nOut === null ? "..." : String(nOut), S.pins ? S.pins + " pinned" : "", "updates"),
+    stat("Last change", last ? last.op : "none", last ? last.ecosystem + ":" + last.name + " · " + shortTs(last.ts) : "", "history"));
+  $("c-installed").textContent = nInst === null ? "-" : nInst;
+  $("c-updates").textContent = nOut === null ? "-" : nOut;
+}
+const shortTs = (ts) => (ts || "").replace("T", " ").slice(0, 16);
+
+// ----- installed -----
+async function loadPerManager(kind, path, store, loadingBox) {
+  S.loaded[kind] = true;
+  const mgrs = listable();
+  for (const k of Object.keys(store)) delete store[k];
+  const chips = {};
+  loadingBox.replaceChildren(...mgrs.map((b) => (chips[b.ecosystem] = el("span", { class: "badge b-mute" }, el("span", { class: "spin" }), " " + (b.display || b.ecosystem)))));
+  await pool(mgrs, 3, async (b) => {
+    try {
+      const r = await api(path + "?ecosystem=" + encodeURIComponent(b.ecosystem));
+      store[b.ecosystem] = r.packages;
+      chips[b.ecosystem].replaceWith(badge((b.display || b.ecosystem) + " " + r.packages.length, "ok"));
+    } catch (e) {
+      store[b.ecosystem] = [];
+      const c = badge((b.display || b.ecosystem) + " failed", "bad"); c.title = e.message + (e.hint ? " - " + e.hint : "");
+      chips[b.ecosystem].replaceWith(c);
+    }
+    kind === "installed" ? renderInstalled() : renderOutdated();
+    renderStats();
+  });
+}
+const loadInstalled = () => loadPerManager("installed", "/v1/installed", S.installed, $("inst-loading"));
+function renderInstalled() {
+  const f = $("inst-filter").value.trim().toLowerCase(), eco = $("inst-eco").value;
+  const rows = [];
+  for (const [e, list] of Object.entries(S.installed)) {
+    if (eco && e !== eco) continue;
+    for (const p of list) if (!f || (p.name + " " + (p.display_name || "")).toLowerCase().includes(f)) rows.push(p);
+  }
+  rows.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  const body = $("inst-body");
+  body.replaceChildren(...rows.slice(0, 1500).map((p) => el("tr", {},
+    el("td", { class: "ref" }, p.name, p.display_name && p.display_name !== p.name ? el("div", { class: "muted", text: p.display_name }) : null),
+    el("td", { text: p.version || "unknown" }),
+    el("td", {}, badge(p.ecosystem, "info")),
+    el("td", { class: "actions" }, el("button", { class: "btn small danger", text: "Uninstall", onclick: () => plan({ action: "uninstall", refs: [p.ecosystem + ":" + p.name] }) })))));
+  if (!rows.length) body.append(el("tr", {}, el("td", { colspan: 4, class: "empty", text: Object.keys(S.installed).length ? "Nothing matches." : "Loading..." })));
+  else if (rows.length > 1500) body.append(el("tr", {}, el("td", { colspan: 4, class: "empty", text: "Showing 1500 of " + rows.length + ". Type in the filter to narrow it down." })));
+}
+$("inst-filter").addEventListener("input", renderInstalled);
+$("inst-eco").addEventListener("change", renderInstalled);
+$("inst-reload").addEventListener("click", loadInstalled);
+
+// ----- updates -----
+const loadOutdated = () => loadPerManager("outdated", "/v1/outdated", S.outdated, $("upd-loading"));
+const selected = new Set();
+function renderOutdated() {
+  const f = $("upd-filter").value.trim().toLowerCase();
+  const rows = Object.values(S.outdated).flat().filter((p) => !f || p.name.toLowerCase().includes(f))
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  const body = $("upd-body");
+  body.replaceChildren(...rows.map((p) => {
+    const ref = p.ecosystem + ":" + p.name;
+    const box = el("input", { type: "checkbox", disabled: p.pinned, onchange: (e) => { e.target.checked ? selected.add(ref) : selected.delete(ref); syncSel(); } });
+    box.checked = selected.has(ref);
+    return el("tr", {},
+      el("td", {}, box),
+      el("td", { class: "ref" }, p.name, " ", badge(p.ecosystem, "info"), p.pinned ? [" ", badge("pinned", "mute")] : null),
+      el("td", { text: p.current || "unknown" }),
+      el("td", { text: p.latest || "unknown" }),
+      el("td", { class: "actions" }, el("button", { class: "btn small", text: "Update", disabled: p.pinned, onclick: () => plan({ action: "upgrade", refs: [ref] }) })));
+  }));
+  if (!rows.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "empty", text: Object.keys(S.outdated).length ? "Everything is up to date." : "Checking for updates..." })));
+  syncSel();
+}
+function syncSel() {
+  const b = $("upd-selected"); b.disabled = selected.size === 0 || selected.size > 20;
+  b.textContent = selected.size > 20 ? "Select at most 20" : "Update selected" + (selected.size ? " (" + selected.size + ")" : "");
+}
+$("upd-all").addEventListener("change", (e) => {
+  selected.clear();
+  if (e.target.checked) {
+    const f = $("upd-filter").value.trim().toLowerCase();
+    for (const p of Object.values(S.outdated).flat()) if (!p.pinned && (!f || p.name.toLowerCase().includes(f)) && selected.size < 20) selected.add(p.ecosystem + ":" + p.name);
+  }
+  renderOutdated();
+});
+$("upd-filter").addEventListener("input", renderOutdated);
+$("upd-reload").addEventListener("click", loadOutdated);
+$("upd-selected").addEventListener("click", () => plan({ action: "upgrade", refs: [...selected] }));
+
+// ----- history -----
+const UNDOABLE = new Set(["install", "uninstall", "upgrade", "rollback", "use"]);
+async function loadHistory() {
+  S.loaded.history = true;
+  try { S.history = (await api("/v1/history?limit=200")).history; } catch (e) { failToast(e); }
+  renderHistory(); renderStats();
+}
+function historyRows(list, withUndo) {
+  return list.map((h) => el("tr", {},
+    el("td", { class: "muted", text: String(h.id) }),
+    el("td", { text: shortTs(h.ts) }),
+    el("td", { text: h.op }),
+    el("td", { class: "ref", text: h.ecosystem + ":" + h.name }),
+    el("td", {}, h.from_version || "-", el("span", { class: "arrow", text: "→" }), h.to_version || "-"),
+    el("td", {}, badge(h.status, h.status === "ok" ? "ok" : h.status === "blocked" ? "warn" : "bad")),
+    withUndo ? el("td", { class: "actions" }, h.status === "ok" && UNDOABLE.has(h.op)
+      ? el("button", { class: "btn small", text: "Undo", onclick: () => plan({ action: "rollback", history_id: h.id }) }) : null) : null));
+}
+function renderHistory() {
+  const body = $("hist-body");
+  body.replaceChildren(...historyRows(S.history, true));
+  if (!S.history.length) body.append(el("tr", {}, el("td", { colspan: 7, class: "empty", text: "No changes yet." })));
+  const recent = S.history.slice(0, 6);
+  $("recent").replaceChildren(recent.length
+    ? el("div", { class: "tablewrap" }, el("table", {}, el("tbody", {}, historyRows(recent, false))))
+    : el("div", { class: "empty", text: "smartpm has not changed anything yet. Try Find & install." }));
+}
+$("hist-reload").addEventListener("click", loadHistory);
+
+// ----- find & install -----
+const MODES = {
+  search: { ph: "Name, e.g. 7zip", go: "Search", help: "Searches every ready package manager." },
+  task: { ph: "What do you need? e.g. pdf editor", go: "Recommend", help: "Hand-checked suggestions, ranked for this computer." },
+  ref: { ph: "e.g. winget:7zip.7zip  pip:requests@2.31.0  npm:typescript", go: "Plan install", help: "Exact references, separated by spaces (up to 20). You see the plan before anything is installed." },
+};
+function setMode(m) {
+  S.mode = m;
+  for (const b of $("mode").querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === m);
+  $("q").placeholder = MODES[m].ph; $("q-go").textContent = MODES[m].go; $("find-help").textContent = MODES[m].help;
+  $("q-eco").hidden = m !== "search"; $("find-out").replaceChildren();
+}
+$("mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.mode); });
+$("findform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("q").value.trim(); if (!q) return;
+  if (S.mode === "ref") return plan({ action: "install", refs: q.split(/\s+/).slice(0, 20) });
+  const out = $("find-out"); out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " Working..."));
+  $("q-go").disabled = true;
+  try {
+    if (S.mode === "search") {
+      const r = await api("/v1/search", { query: q, ecosystem: $("q-eco").value || null, limit: 10 });
+      renderResults(r.results.map((x) => ({ ref: x.ecosystem + ":" + x.name, version: x.version, text: x.display_name || firstLine(x.description) })), r.warnings);
+    } else {
+      const r = await api("/v1/recommend", { task: q });
+      renderResults(r.recommendations.map((x) => ({ ref: x.ecosystem + ":" + x.id, version: null, text: x.why, ready: x.available })), []);
+    }
+  } catch (err) { out.replaceChildren(); failToast(err); }
+  finally { $("q-go").disabled = false; }
+});
+const firstLine = (s) => (s || "").trim().split(/\r?\n/)[0].slice(0, 140);
+function renderResults(rows, warnings) {
+  const out = $("find-out");
+  if (!rows.length) { out.replaceChildren(el("div", { class: "empty", text: "Nothing found. Try another word, or the By task tab." })); return; }
+  const body = el("tbody", {}, rows.map((r) => {
+    const verdict = el("span");
+    return el("tr", {},
+      el("td", { class: "ref" }, r.ref, r.ready === false ? [" ", badge("manager missing", "warn")] : null),
+      el("td", { text: r.version || "" }),
+      el("td", { class: "desc", text: r.text || "" }),
+      el("td", { class: "actions" }, verdict,
+        el("button", { class: "btn small", text: "Check", onclick: async (e) => {
+          e.target.disabled = true;
+          try { const c = await api("/v1/check", { ref: r.ref }); verdict.replaceChildren(badge(c.verdict, c.verdict === "ALLOW" ? "ok" : c.verdict === "BLOCK" ? "bad" : "warn"), " ");
+            verdict.title = (c.policy && c.policy.length ? c.policy : c.reasons).join("\n"); }
+          catch (err) { failToast(err); } finally { e.target.disabled = false; } } }),
+        el("button", { class: "btn small primary", text: "Install", onclick: () => plan({ action: "install", refs: [r.ref] }) })));
+  }));
+  out.replaceChildren(el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Package" }), el("th", { text: "Version" }), el("th", { text: "About" }), el("th"))), body)));
+  for (const w of warnings) out.append(el("div", { class: "muted", text: w }));
+}
+
+// ----- plan -> confirm -----
+const WILL = { install: ["install", "info"], upgrade: ["update", "info"], uninstall: ["remove", "bad"], downgrade: ["downgrade", "warn"],
+  nothing: ["nothing to do", "mute"], refused: ["won't do", "bad"] };
+let pending = null;
+function itemView(i, result) {
+  const [label, kind] = WILL[i.will] || [i.will, "info"];
+  const ver = i.from || i.to ? el("span", { class: "muted" }, i.from || "-", el("span", { class: "arrow", text: "→" }), i.to || "-") : null;
+  const lines = [];
+  for (const r of i.reasons || []) lines.push(el("li", { class: i.will === "refused" ? "bad" : "", text: r }));
+  if (i.hint) lines.push(el("li", { class: "muted", text: "Fix: " + i.hint }));
+  for (const n of i.notes || []) lines.push(el("li", { class: /^WARNING|CAUTION/.test(n) ? "warn" : "muted", text: n }));
+  return el("div", { class: "item" },
+    el("div", { class: "head" }, el("span", { class: "ref", text: i.ref }), badge(label, kind), ver,
+      i.verdict ? badge("safety " + i.verdict, i.verdict === "ALLOW" ? "ok" : i.verdict === "BLOCK" ? "bad" : "warn") : null,
+      result ? badge(result.ok ? "done" : "failed", result.ok ? "ok" : "bad") : null),
+    lines.length ? el("ul", {}, lines) : null,
+    result && !result.ok ? el("ul", {}, el("li", { class: "bad", text: result.message || "failed" }), result.hint ? el("li", { class: "muted", text: "Fix: " + result.hint }) : null) : null);
+}
+const TITLES = { install: "Install", upgrade: "Update", uninstall: "Uninstall", rollback: "Undo a change" };
+async function plan(req) {
+  const dlg = $("dlg");
+  $("dlg-title").textContent = TITLES[req.action] + ": checking...";
+  $("dlg-body").replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " Checking safety, policy and whether it fits this computer..."));
+  $("dlg-note").textContent = ""; $("dlg-ok").disabled = true; $("dlg-ok").hidden = false; $("dlg-cancel").textContent = "Cancel";
+  if (!dlg.open) dlg.showModal();
+  try {
+    const p = await api("/v1/plan", req);
+    pending = p;
+    $("dlg-title").textContent = TITLES[req.action] + ": plan";
+    $("dlg-body").replaceChildren(el("div", { class: "say", text: p.say }), ...p.items.map((i) => itemView(i)));
+    if (p.plan_id) { $("dlg-ok").disabled = false; $("dlg-note").textContent = "Nothing changes until you confirm (valid 5 minutes)."; }
+    else { $("dlg-ok").hidden = true; $("dlg-cancel").textContent = "Close"; }
+  } catch (e) {
+    $("dlg-body").replaceChildren(el("div", { class: "item" }, el("div", { class: "bad", text: e.message }), e.hint ? el("div", { class: "muted", text: "Fix: " + e.hint }) : null));
+    $("dlg-ok").hidden = true; $("dlg-cancel").textContent = "Close";
+  }
+}
+$("dlg-cancel").addEventListener("click", () => { if (!$("dlg-cancel").disabled) { pending = null; $("dlg").close(); } });
+$("dlg").addEventListener("cancel", (e) => { if ($("dlg-cancel").disabled) e.preventDefault(); });
+$("dlg-ok").addEventListener("click", async () => {
+  if (!pending || !pending.plan_id) return;
+  const p = pending; pending = null;
+  $("dlg-ok").disabled = true; $("dlg-cancel").disabled = true;
+  $("dlg-note").replaceChildren(el("span", { class: "spin" }), " Working... installers can take a few minutes. Keep this page open.");
+  try {
+    const r = await api("/v1/confirm", { plan_id: p.plan_id });
+    const byRef = {};
+    for (const res of r.results) byRef[(res.ecosystem || "") + ":" + (res.name || "")] = res;
+    $("dlg-title").textContent = TITLES[p.action] + (r.ok ? ": done" : ": finished with problems");
+    const actionable = p.items.filter((i) => i.will !== "nothing" && i.will !== "refused");
+    $("dlg-body").replaceChildren(el("div", { class: "say", text: r.say }), ...p.items.map((i, n) => {
+      const res = byRef[i.ref.split("@")[0]] || (p.action === "rollback" ? r.results[0] : (actionable.includes(i) ? r.results[actionable.indexOf(i)] : null));
+      return itemView(i, res);
+    }));
+    toast(r.say, r.ok ? "ok" : "bad");
+    afterChange(p);
+  } catch (e) { failToast(e); $("dlg-body").append(el("div", { class: "item bad", text: e.message })); }
+  finally { $("dlg-note").textContent = ""; $("dlg-ok").hidden = true; $("dlg-cancel").disabled = false; $("dlg-cancel").textContent = "Close"; }
+});
+async function afterChange(p) {
+  loadHistory();
+  const ecos = new Set(p.items.map((i) => i.ref.split(":")[0]));
+  const refresh = async (path, store, kind) => {
+    if (!S.loaded[kind]) return;
+    for (const e of ecos) {
+      if (!(e in store)) continue;
+      try { store[e] = (await api(path + "?ecosystem=" + encodeURIComponent(e))).packages; } catch (err) { /* keep the old list */ }
+    }
+    kind === "installed" ? renderInstalled() : renderOutdated();
+    renderStats();
+  };
+  selected.clear();
+  await Promise.all([refresh("/v1/installed", S.installed, "installed"), refresh("/v1/outdated", S.outdated, "outdated")]);
+}
+
+// ----- start -----
+async function start() {
+  if (!TOKEN) { $("gate").hidden = false; $("tabs").hidden = true; for (const s of document.querySelectorAll("section.tab")) s.hidden = true; return; }
+  setMode("search");
+  try { await loadOverview(); } catch (e) {
+    failToast(e);
+    if (e.status === 401) { sessionStorage.removeItem("smartpm-token"); $("gate").hidden = false; }
+    return;
+  }
+  loadHistory();
+  loadInstalled().then(loadOutdated);  // one after the other: some managers dislike running twice at once
+}
+$("refresh").addEventListener("click", async () => {
+  try { await loadOverview(); } catch (e) { return failToast(e); }
+  S.loaded = {}; loadHistory(); loadInstalled().then(loadOutdated);
+});
+start();
+</script>
+</body>
+</html>

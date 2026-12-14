@@ -130,6 +130,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm sbom [file] [-e eco] [--licenses]` | Everything installed, all ecosystems, as a CycloneDX 1.6 JSON SBOM |
 | `smartpm bundle create <setup> <folder>` / `bundle install <folder>` | Download a setup file's packages (with dependencies) into a folder; install them on a machine without internet |
 | `smartpm clean [--caches] [--orphans] [--duplicates [--keep eco]] [--dry-run]` | Show and remove package-manager caches, unused dependencies, duplicate software |
+| `smartpm dashboard [--port N] [--no-browser]` | Browser dashboard on 127.0.0.1: managers, installed, updates, history; search, install, update, uninstall and undo, each as a plan you confirm |
 | `smartpm serve [--port N] [--show-token] [--new-token]` | Local HTTP/JSON API (127.0.0.1 + token) for voice assistants: recommend, check, plan, confirm |
 | `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
 | `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
@@ -431,6 +432,21 @@ the bundle is made. Dependencies of a bundled package are not subject to the coo
 
 `--caches`, `--orphans`, `--duplicates` limit it to one kind, `-e` to some managers, `--dry-run` only
 shows. Every cleaning step is recorded in history and the audit log; `--json` reports sizes and results.
+
+## Dashboard (`smartpm dashboard`)
+
+`smartpm dashboard` starts a local web page and opens it in the browser: package managers (ready /
+missing, with the install command), installed packages and updates from every manager (loaded per
+manager, so a slow one doesn't hold up the rest), history, search, recommendations and exact
+references. Install, update, uninstall and undo always go through the same **plan -> confirm** steps
+as the voice API (`/v1/plan`, `/v1/confirm`), so policy, the safety check, cooldown, readiness, pins,
+history and the audit log apply exactly as on the command line, and `--force` is never used.
+
+Security: the server listens on 127.0.0.1 only and refuses other `Host` headers. The page itself
+holds no data; every data call needs a bearer token that is **new for each run** (it travels in
+the link's `#t=` fragment, which browsers never send to a server, and the page keeps it only for
+that tab). The page has a strict Content-Security-Policy (no outside scripts, no framing) and
+writes all text with `textContent`.
 
 ## Local API for voice assistants (`smartpm serve`)
 

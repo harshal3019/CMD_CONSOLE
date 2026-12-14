@@ -20,6 +20,16 @@ Endpoints (JSON in, JSON out):
 * ``POST /v1/plan``       ``{"action": "install|upgrade|uninstall", "refs": ["git", "npm:typescript"]}``
 * ``POST /v1/confirm``    ``{"plan_id": "..."}``
 * ``GET  /v1/history?limit=20``
+
+Dashboard extras (``smartpm dashboard``; the same token rules apply):
+
+* ``GET  /``                               -> the dashboard page (static; no data, no token needed)
+* ``GET  /v1/overview``                    -> environment + one row per package manager
+* ``GET  /v1/installed?ecosystem=winget``  -> installed packages of one manager
+* ``GET  /v1/outdated?ecosystem=winget``   -> available updates of one manager (pins marked)
+* ``POST /v1/search``     ``{"query": "7zip", "ecosystem": null}``
+* ``GET  /v1/pins``
+* ``POST /v1/plan``       ``{"action": "rollback", "history_id": 42}`` (then ``/v1/confirm`` as usual)
 """
 
 from __future__ import annotations
@@ -51,7 +61,7 @@ if TYPE_CHECKING:
 DEFAULT_PORT = 8765
 PLAN_TTL_SECONDS = 300
 MAX_BODY = 64 * 1024
-ACTIONS = ("install", "upgrade", "uninstall")
+ACTIONS = ("install", "upgrade", "uninstall", "rollback")
 
 
 def token_path() -> Path:
@@ -99,6 +109,7 @@ class PendingPlan:
     refs: list[str]
     items: list[dict[str, Any]]
     expires: float
+    history_id: int | None = None
 
 
 class Api:
@@ -136,6 +147,8 @@ class Api:
         action = _str(body, "action")
         if action not in ACTIONS:
             raise ApiError(400, f"action must be one of {', '.join(ACTIONS)}.")
+        if action == "rollback":
+            return self._plan_rollback(body)
         refs = body.get("refs")
         if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r.strip() for r in refs) or len(refs) > 20:
             raise ApiError(400, "refs must be a list of 1-20 package references.")
@@ -167,11 +180,23 @@ class Api:
                     if pick.version:
                         plan = backend.plan(name, pick.version)
                         plan.notes.append(pick.note)  # type: ignore[arg-type]
-                refused = bool(report.policy) or report.verdict is Verdict.BLOCK
+                ready_reasons: list[str] = []
+                ready_fix: str | None = None
+                if plan.action != "noop":
+                    chosen = plan.to_version
+                    ready = engine.readiness(backend, name, chosen, report.facts, explicit=ref.version is not None)
+                    if ready.version and ready.version != chosen:
+                        plan = backend.plan(name, ready.version)
+                    plan.notes.extend(n for n in ready.notes() if not n.startswith("BLOCKED"))
+                    if ready.blocked:
+                        message, ready_fix = ready.block_message()
+                        ready_reasons = [message]
+                refused = bool(report.policy) or report.verdict is Verdict.BLOCK or bool(ready_reasons)
                 will = "refused" if refused else "nothing" if plan.action == "noop" else plan.action
                 return {"ref": f"{backend.name}:{name}" + (f"@{ref.version}" if ref.version else ""), "will": will,
                         "from": plan.from_version, "to": plan.to_version, "verdict": report.verdict.value,
-                        "reasons": report.policy or report.reasons, "notes": plan.notes}
+                        "reasons": report.policy or ready_reasons or report.reasons, "notes": plan.notes,
+                        "hint": None if report.policy else ready_fix}
             backend, name = engine.resolve_installed(ref)
             current = backend.installed_version(name)
             if current is None:
@@ -195,7 +220,13 @@ class Api:
                 raise ApiError(404, "Unknown or expired plan_id; ask for a new plan.")
             engine = self.engine_factory()
             results = []
-            for raw in pending.refs:
+            if pending.action == "rollback":
+                try:
+                    results.append(to_json(engine.rollback(pending.history_id)))
+                except SmartpmError as exc:
+                    results.append({"op": "rollback", "ok": False, "message": exc.message, "hint": exc.hint,
+                                    "blocked": exc.exit_code == 2})
+            for raw in ([] if pending.action == "rollback" else pending.refs):
                 ref = parse_ref(raw)
                 try:
                     if pending.action == "install":
@@ -219,6 +250,89 @@ class Api:
             raise ApiError(400, "limit must be a number.") from None
         return {"history": to_json(self.engine_factory().db.history(limit=limit))}
 
+    def _plan_rollback(self, body: dict[str, Any]) -> dict[str, Any]:
+        hid = body.get("history_id")
+        if not isinstance(hid, int) or isinstance(hid, bool) or hid < 1:
+            raise ApiError(400, "history_id must be a positive number.")
+        engine = self.engine_factory()
+        try:
+            rb = engine.plan_rollback(hid)
+        except SmartpmError as exc:
+            item = {"ref": f"#{hid}", "will": "refused", "reasons": [exc.message], "hint": exc.hint}
+            return {"action": "rollback", "items": [item], "plan_id": None, "expires_at": None,
+                    "say": f"I can't undo change {hid}."}
+        e = rb.entry
+        ref = f"{e.ecosystem}:{e.name}"
+        current = engine.backend_for(e.ecosystem, e.scope).installed_version(e.name)
+        item = {"ref": ref, "will": rb.action, "from": current, "to": rb.version, "reasons": [], "notes": [rb.describe()]}
+        expires = self.clock() + PLAN_TTL_SECONDS
+        plan_id = uuid.uuid4().hex
+        with self.lock:
+            self._expire()
+            self.plans[plan_id] = PendingPlan(plan_id, "rollback", [ref], [item], expires, history_id=hid)
+        say = f"I will undo change {hid}: " + (f"remove {ref}" if rb.action == "uninstall" else f"put {ref} back to {rb.version}")
+        return {"action": "rollback", "items": [item], "plan_id": plan_id,
+                "expires_at": datetime.fromtimestamp(expires, timezone.utc).isoformat(), "say": say + ". Shall I go ahead?"}
+
+    # ----- dashboard reads -----------------------------------------------------------------
+    def overview(self) -> dict[str, Any]:
+        from smartpm import status
+
+        engine = self.engine_factory()
+        return {"environment": status.environment(), "backends": status.backend_rows(engine),
+                "pins": len(engine.db.pins())}
+
+    def _one_backend(self, engine: Engine, query: dict[str, list[str]]):
+        eco = (query.get("ecosystem") or [""])[0].strip()
+        if not eco:
+            raise ApiError(400, "ecosystem is required, e.g. ?ecosystem=winget")
+        from smartpm.spec import canonical_ecosystem
+
+        try:
+            backend = engine.registry.get(canonical_ecosystem(eco))
+        except (KeyError, SmartpmError):
+            raise ApiError(404, f"Unknown package manager '{eco}'.") from None
+        problem = backend.unavailable_reason()
+        if problem:
+            raise ApiError(409, problem[0], problem[1] or None)
+        return backend
+
+    def installed(self, query: dict[str, list[str]]) -> dict[str, Any]:
+        engine = self.engine_factory()
+        backend = self._one_backend(engine, query)
+        pkgs = sorted(backend.installed(), key=lambda p: p.name.lower())
+        return {"ecosystem": backend.name, "packages": to_json(pkgs)}
+
+    def outdated(self, query: dict[str, list[str]]) -> dict[str, Any]:
+        engine = self.engine_factory()
+        backend = self._one_backend(engine, query)
+        pins = {(p["ecosystem"], p["name"]) for p in engine.db.pins()}
+        pkgs = backend.outdated()
+        for p in pkgs:
+            p.pinned = p.pinned or (p.ecosystem, p.name.lower()) in pins
+        return {"ecosystem": backend.name, "packages": to_json(pkgs)}
+
+    def search(self, body: dict[str, Any]) -> dict[str, Any]:
+        q = _str(body, "query")
+        eco = body.get("ecosystem")
+        try:
+            limit = max(1, min(50, int(body.get("limit") or 10)))
+        except (TypeError, ValueError):
+            raise ApiError(400, "limit must be a number.") from None
+        engine = self.engine_factory()
+        results, warnings = [], []
+        for b in engine.registry.available():
+            if eco and b.name != eco:
+                continue
+            try:
+                results.extend(b.search(q, limit))
+            except Exception as exc:  # one broken manager must not hide the others
+                warnings.append(f"{b.name}: search failed ({exc})")
+        return {"query": q, "results": to_json(results), "warnings": warnings}
+
+    def pins(self) -> dict[str, Any]:
+        return {"pins": to_json(self.engine_factory().db.pins())}
+
     def _expire(self) -> None:
         now = self.clock()
         for pid in [p for p, plan in self.plans.items() if plan.expires < now]:
@@ -232,7 +346,12 @@ class Api:
                   ("POST", "/v1/check"): lambda: self.check(body or {}),
                   ("POST", "/v1/plan"): lambda: self.plan(body or {}),
                   ("POST", "/v1/confirm"): lambda: self.confirm(body or {}),
-                  ("GET", "/v1/history"): lambda: self.history(parse_qs(url.query))}
+                  ("GET", "/v1/history"): lambda: self.history(parse_qs(url.query)),
+                  ("GET", "/v1/overview"): lambda: self.overview(),
+                  ("GET", "/v1/installed"): lambda: self.installed(parse_qs(url.query)),
+                  ("GET", "/v1/outdated"): lambda: self.outdated(parse_qs(url.query)),
+                  ("POST", "/v1/search"): lambda: self.search(body or {}),
+                  ("GET", "/v1/pins"): lambda: self.pins()}
         fn = routes.get((method, url.path))
         if fn is None:
             known = {p for _, p in routes}
@@ -265,7 +384,18 @@ def _speech(action: str, items: list[dict[str, Any]]) -> str:
     return " ".join(parts) or "Nothing to do."
 
 
-def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequestHandler]:
+#: Content-Security-Policy for the dashboard page: its own inline code only, talks only to this server.
+PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+            "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def dashboard_page() -> bytes:
+    from importlib import resources
+
+    return resources.files("smartpm").joinpath("data/dashboard.html").read_bytes()
+
+
+def make_handler(api: Api, token: str, port_ref: list[int], page: bytes | None = None) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = f"smartpm/{__version__}"
         sys_version = ""
@@ -308,7 +438,7 @@ def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequ
             if host not in allowed:
                 self._send(403, {"ok": False, "error": "Host not allowed."})
                 return False
-            if urlparse(self.path).path == "/v1/health":
+            if urlparse(self.path).path == "/v1/health" or (page is not None and urlparse(self.path).path == "/"):
                 return True
             auth = self.headers.get("Authorization") or ""
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -318,8 +448,25 @@ def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequ
                 return False
             return True
 
+        def _send_page(self) -> None:
+            assert page is not None
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", PAGE_CSP)
+            self.end_headers()
+            self.wfile.write(page)
+
         def do_GET(self) -> None:  # noqa: N802 - http.server API
-            if self._guard():
+            if not self._guard():
+                return
+            if page is not None and urlparse(self.path).path == "/":
+                self._send_page()
+            else:
                 self._send(*api.handle("GET", self.path, None))
 
         def do_POST(self) -> None:  # noqa: N802
@@ -358,10 +505,10 @@ def make_handler(api: Api, token: str, port_ref: list[int]) -> type[BaseHTTPRequ
     return Handler
 
 
-def make_server(api: Api, token: str, port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
-    """A server bound to 127.0.0.1 (``port`` 0 = any free port)."""
+def make_server(api: Api, token: str, port: int = DEFAULT_PORT, page: bytes | None = None) -> ThreadingHTTPServer:
+    """A server bound to 127.0.0.1 (``port`` 0 = any free port). ``page``: also serve the dashboard at ``/``."""
     port_ref = [port]
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(api, token, port_ref))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(api, token, port_ref, page))
     port_ref[0] = server.server_address[1]
     server.daemon_threads = True
     return server

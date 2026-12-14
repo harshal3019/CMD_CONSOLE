@@ -1,3 +1,4 @@
-# Fixtures are raw native-tool bytes (CRLF, lone \r spinners, UTF-8/UTF-16): never convert.
-tests/fixtures/** -text
 * text=auto
+# Fixtures are raw native-tool bytes (CRLF, lone \r spinners, UTF-8/UTF-16): never convert.
+# Must come after "* text=auto": later lines win.
+tests/fixtures/** -text

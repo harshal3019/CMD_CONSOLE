@@ -1,0 +1,52 @@
+[
+ {
+  "tag_name": "v0.75.0",
+  "name": "0.75.0",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-11-07T11:59:24Z",
+  "published_at": "2026-11-07T12:03:59Z",
+  "html_url": "https://github.com/junegunn/fzf/releases/tag/v0.75.0",
+  "assets": []
+ },
+ {
+  "tag_name": "v0.74.5",
+  "name": "0.74.5",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-10-11T02:35:56Z",
+  "published_at": "2026-10-11T02:39:32Z",
+  "html_url": "https://github.com/junegunn/fzf/releases/tag/v0.74.5",
+  "assets": []
+ },
+ {
+  "tag_name": "v0.74.4",
+  "name": "0.74.4",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-09-12T00:21:16Z",
+  "published_at": "2026-09-12T00:24:35Z",
+  "html_url": "https://github.com/junegunn/fzf/releases/tag/v0.74.4",
+  "assets": []
+ },
+ {
+  "tag_name": "v0.74.3",
+  "name": "0.74.3",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-08-17T03:06:47Z",
+  "published_at": "2026-08-17T03:10:34Z",
+  "html_url": "https://github.com/junegunn/fzf/releases/tag/v0.74.3",
+  "assets": []
+ },
+ {
+  "tag_name": "v0.74.2",
+  "name": "0.74.2",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-08-01T00:12:57Z",
+  "published_at": "2026-08-01T00:17:03Z",
+  "html_url": "https://github.com/junegunn/fzf/releases/tag/v0.74.2",
+  "assets": []
+ }
+]

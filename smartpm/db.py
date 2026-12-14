@@ -121,7 +121,7 @@ class StateDB:
         """Most recent successful entry that changed state (for ``rollback``)."""
         with self._conn() as c:
             row = c.execute(
-                "SELECT * FROM history WHERE status = 'ok' AND op IN ('install','uninstall','upgrade','rollback')"
+                "SELECT * FROM history WHERE status = 'ok' AND op IN ('install','uninstall','upgrade','rollback','use')"
                 " ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return HistoryEntry(**dict(row)) if row else None

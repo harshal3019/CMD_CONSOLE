@@ -64,7 +64,7 @@ class FakeHttp:
         self.routes = routes or {}
         self.calls: list[str] = []
 
-    def get_json(self, url: str) -> HttpResult:
+    def get_json(self, url: str, headers=None) -> HttpResult:
         self.calls.append(url)
         return self.routes.get(url, HttpResult(None))
 
@@ -72,7 +72,7 @@ class FakeHttp:
         self.calls.append(url)
         return self.routes.get(url, HttpResult(None))
 
-    def get_text(self, url: str) -> HttpResult:
+    def get_text(self, url: str, headers=None) -> HttpResult:
         self.calls.append(url)
         return self.routes.get(url, HttpResult(None))
 
@@ -154,6 +154,10 @@ def isolated_home(tmp_path, monkeypatch):
     the ubuntu CI leg locally.
     """
     monkeypatch.setenv("SMARTPM_HOME", str(tmp_path / "home"))
+    # Direct installs must never edit the real user PATH from a test.
+    monkeypatch.setenv("SMARTPM_NO_PATH_UPDATE", "1")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     emulate = os.environ.get("SMARTPM_TEST_PLATFORM")
     if emulate:
         monkeypatch.setattr(sys, "platform", emulate)

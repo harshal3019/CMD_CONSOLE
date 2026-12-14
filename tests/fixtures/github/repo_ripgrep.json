@@ -1,0 +1,17 @@
+{
+ "full_name": "BurntSushi/ripgrep",
+ "name": "ripgrep",
+ "owner": {
+  "login": "BurntSushi",
+  "type": "User"
+ },
+ "description": "ripgrep recursively searches directories for a regex pattern while respecting your gitignore",
+ "html_url": "https://github.com/BurntSushi/ripgrep",
+ "created_at": "2016-03-11T02:02:33Z",
+ "pushed_at": "2026-11-24T14:57:01Z",
+ "archived": false,
+ "disabled": false,
+ "stargazers_count": 71033,
+ "license": "Unlicense",
+ "fork": false
+}

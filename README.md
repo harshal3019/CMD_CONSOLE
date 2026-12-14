@@ -15,10 +15,11 @@ so it can be undone.
 
 ## Status
 
-**Phase 2 (more ecosystems) complete.** 17 backends:
+**Phase 3 ("direct" installer) complete.** 19 backends:
 
 | Kind | Backends |
 |---|---|
+| Portable apps, smartpm's own installer | GitHub releases (`gh:`), plain URLs (`url:`) |
 | Windows apps | winget, Microsoft Store (`msstore`), Scoop, Chocolatey |
 | Linux / macOS apps | apt, dnf, pacman, Homebrew |
 | Languages & tools | PyPI (uv/pip), npm, Composer, cargo, dotnet tool, PowerShell Gallery, go, RubyGems, conda |
@@ -29,6 +30,7 @@ so it can be undone.
 | Scoop 0.6.0 | all of the above **plus downgrade** (`scoop:fd@10.4.2`), upgrade back out of a version lock, `upgrade --all` |
 | PyPI / npm | doctor, search, info, check, list, outdated (installs covered by tests) |
 | Chocolatey | not installed on the test machine; parsers tested against documented-format fixtures |
+| GitHub releases | live: fzf install 0.74.5 → upgrade 0.75.0 → `use` 0.74.5 → downgrade 0.74.4 → rollback → uninstall, every version SHA256-verified; jq (bare `.exe` + `sha256sum.txt`) and ripgrep (CertUtil `.sha256`) verified too |
 | Composer 2.8 | live captures (global + project) |
 | PowerShell Gallery | live: doctor, search, info, check (incl. typos), list, outdated on Windows PowerShell 5.1 / PowerShellGet 1.0.0.1 |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
@@ -70,6 +72,8 @@ Requires Python 3.10+. Runtime dependencies: `typer`, `rich`, `httpx`.
 | `conda:` / `mamba:` | conda (active environment) | `conda:numpy@2.1.0` |
 | `apt:` / `dnf:` / `pacman:` | Linux system packages (via `sudo -n`) | `apt:git@1:2.43.0-1ubuntu7` |
 | `brew:` | Homebrew formulae and casks; `@` belongs to the name, no version installs | `brew:python@3.12` |
+| `gh:` / `github:` | a GitHub release asset, installed by smartpm itself | `gh:junegunn/fzf@0.74.5` |
+| `url:` (or a bare `https://` URL) | one file from a fixed https URL | `url:https://example.com/tool-1.2.0-windows-x64.zip` |
 
 A bare name (`smartpm install git`) is resolved by app managers in order: **winget, Scoop,
 Chocolatey** on Windows, **apt, dnf, pacman, Homebrew** on Linux and **Homebrew** on macOS.
@@ -92,6 +96,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
 | `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
 | `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
+| `smartpm use <ref>@<version>` | Switch a side-by-side app (`gh:`/`url:`) to another installed version |
 | `smartpm snapshot save\|list\|diff <name>` | Record the whole machine; compare later |
 | `smartpm recommend "<task>"` | Ranked verified options from the catalog |
 
@@ -111,6 +116,34 @@ prompts when not running in a terminal), `--version`.
 | 1 | failed |
 | 2 | blocked by the safety check or a pin |
 | 3 | partial (some packages succeeded, some failed) |
+
+## Direct installs: GitHub releases and URLs
+
+For software that no package manager ships, smartpm installs it itself:
+
+1. **Pick the asset** for this OS and CPU from the release (`x64`/`arm64`/`x86`; `.zip`, `.tar.gz`,
+   a bare binary or `.exe`; `.msi` only as a last resort, unpacked with `msiexec /a`). Assets for
+   other systems, source archives, `.deb`/`.rpm` packages and installers are skipped. On Windows
+   ARM and Apple Silicon an x64 build is used when there is no native one.
+2. **Find the expected SHA256**: the release's checksum file (`*checksums.txt`, `SHA256SUMS`,
+   `sha256sum.txt`, `<asset>.sha256`, including CertUtil format), else the digest GitHub records
+   for the asset. If both exist they must agree. With neither, the hash is recorded and the install
+   is reported as *unverified*.
+3. **Download with resume** (`.part` file + HTTP Range; just run the command again after a
+   failure). A mismatching file is deleted and nothing is installed.
+4. **Unpack** to `%LOCALAPPDATA%\smartpm\apps\<app>\<version>` (archive paths that escape the
+   folder are refused) and write **shims** for its commands to `%LOCALAPPDATA%\smartpm\bin`
+   (`.cmd` files on Windows, symlinks on Linux/macOS). The bin folder is added to your *user* PATH
+   once (no admin); set `SMARTPM_NO_PATH_UPDATE=1` to manage PATH yourself.
+
+Versions stay side by side: `install gh:x/y@1.0` downloads 1.0 and makes it current,
+`use gh:x/y@2.0` switches back instantly, `rollback` undoes either, and `uninstall` removes every
+version and its shims. Tags are shown without their prefix (`v0.75.0`, `jq-1.8.2` → `0.75.0`,
+`1.8.2`); any spelling works as input.
+
+Set `GITHUB_TOKEN` (or `GH_TOKEN`) to raise GitHub's API limit from 60 to 5000 requests an hour.
+The token is only sent to `api.github.com`, never with downloads. `url:` installs have no registry
+behind them, so their safety verdict is always at least CAUTION.
 
 ## Safety check
 
@@ -145,6 +178,12 @@ smartpm/
     apt.py dnf.py pacman.py brew.py                   Linux/macOS apps (root via sudo -n)
     pypi.py npm.py composer.py cargo.py dotnet.py     languages and tools
     psgallery.py go.py gem.py conda.py
+    direct.py         github + url backends (the only ones that install without a native tool)
+  direct/
+    assets.py         asset choice for OS/CPU, checksum file formats (pure functions)
+    download.py       resumable HTTPS download + SHA256
+    store.py          apps/<app>/<version> layout, manifests, safe extraction, shims
+    userpath.py       user PATH update (HKCU\Environment on Windows)
     __init__.py     Registry of backends + default app order.
   runner.py         Runs native tools: .cmd/.ps1 shims, encoding detection (UTF-8/UTF-16/OEM/ANSI),
                     strips \r spinners, progress bars and ANSI codes.
@@ -215,7 +254,7 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 
 1. ~~**Windows hardening**~~ (done; open item: live Chocolatey run + real fixtures).
 2. ~~**More ecosystems**~~ (done; open items: live runs where the tools are missing, `check` without the native tool installed, pins per project scope).
-3. **direct backend:** GitHub releases / URLs with checksum verification, side-by-side versions, shims.
+3. ~~**direct backend**~~ (done; open items: removing one old side-by-side version, `.7z` assets, GitHub Enterprise hosts).
 4. **Sysadmin:** `apply`/`export` declarative setup, policy files, audit log, full unattended mode.
 5. **Smart layer:** larger catalog, cached LLM answers, `why`, duplicate detection.
 6. **Polish:** completion, self-update, PyPI + winget packaging.

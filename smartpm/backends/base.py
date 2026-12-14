@@ -208,6 +208,14 @@ class Backend(ABC):
     def upgrade(self, name: str) -> OpResult:
         """Upgrade ``name`` to the latest version."""
 
+    def use(self, name: str, version: str) -> OpResult | None:
+        """Switch to an installed side-by-side version. None = not supported (most native tools)."""
+        return None
+
+    def canonical_version(self, version: str) -> str:
+        """The form ``installed_version()`` reports for a user-typed version (``v1.2`` -> ``1.2`` for GitHub tags)."""
+        return version
+
     def native_pin(self, name: str, version: str | None = None) -> OpResult | None:
         """Pin in the native tool. None = the tool has no pin feature."""
         return None

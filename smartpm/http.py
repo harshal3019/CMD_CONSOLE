@@ -18,6 +18,8 @@ class HttpResult:
 
     status: int | None
     data: Any = None
+    #: Response headers (lower-case names), when known.
+    headers: dict[str, str] | None = None
 
     @property
     def ok(self) -> bool:
@@ -34,30 +36,30 @@ class Http:
     def __init__(self, timeout: float = 10.0) -> None:
         self.timeout = timeout
 
-    def _request(self, method: str, url: str, json: Any = None) -> HttpResult:
+    def _request(self, method: str, url: str, json: Any = None, headers: dict[str, str] | None = None) -> HttpResult:
         try:
             with httpx.Client(timeout=self.timeout, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as c:
-                resp = c.request(method, url, json=json)
+                resp = c.request(method, url, json=json, headers=headers)
         except httpx.HTTPError:
             return HttpResult(None)
         try:
             data = resp.json() if resp.content else None
         except ValueError:
             data = None
-        return HttpResult(resp.status_code, data)
+        return HttpResult(resp.status_code, data, {k.lower(): v for k, v in resp.headers.items()})
 
-    def get_json(self, url: str) -> HttpResult:
+    def get_json(self, url: str, headers: dict[str, str] | None = None) -> HttpResult:
         """GET ``url`` and decode JSON."""
-        return self._request("GET", url)
+        return self._request("GET", url, headers=headers)
 
-    def get_text(self, url: str) -> HttpResult:
-        """GET ``url``; ``data`` is the body as text (for XML feeds such as NuGet v2 OData)."""
+    def get_text(self, url: str, headers: dict[str, str] | None = None) -> HttpResult:
+        """GET ``url``; ``data`` is the body as text (XML feeds, checksum files)."""
         try:
             with httpx.Client(timeout=self.timeout, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as c:
-                resp = c.get(url)
+                resp = c.get(url, headers=headers)
         except httpx.HTTPError:
             return HttpResult(None)
-        return HttpResult(resp.status_code, resp.text)
+        return HttpResult(resp.status_code, resp.text, {k.lower(): v for k, v in resp.headers.items()})
 
     def post_json(self, url: str, body: Any) -> HttpResult:
         """POST ``body`` as JSON to ``url`` and decode the JSON reply."""

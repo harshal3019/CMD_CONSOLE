@@ -123,6 +123,10 @@ def print_outcome(o: ActionOutcome) -> None:
         console.print(f"[dim]skip[/dim]  {ref}  {o.message}", markup=True)
     elif o.ok:
         console.print(f"[green]ok[/green]    {ref}  {o.from_version or '-'} -> {o.to_version or '-'}", markup=True)
+        summary = o.message.strip()
+        if summary and "\n" not in summary and len(summary) <= 300:
+            # Short summaries only (e.g. "SHA256 verified"); raw native-tool output stays hidden.
+            console.print(f"      {summary}", markup=False, style="dim")
         if o.hint:
             console.print("      [cyan]Note:[/cyan] ", markup=True, end="")
             console.print(o.hint, markup=False)
@@ -366,6 +370,18 @@ def upgrade(
         done = sum(1 for o in outcomes if o.ok and not o.skipped)
         console.print(f"{done} upgraded, {sum(o.skipped for o in outcomes)} skipped, {sum(not o.ok for o in outcomes)} failed.")
     raise typer.Exit(outcomes_exit(outcomes))
+
+
+@app.command()
+@handle_errors
+def use(ref: str) -> None:
+    """Switch to another installed version side by side: smartpm use gh:junegunn/fzf@0.74.5"""
+    outcome = engine_factory().use(parse_ref(ref))
+    if STATE["json"]:
+        emit_json(outcome)
+    else:
+        print_outcome(outcome)
+    raise typer.Exit(0 if outcome.ok else EXIT_FAILED)
 
 
 @app.command("list")

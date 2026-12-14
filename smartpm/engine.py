@@ -199,16 +199,37 @@ class Engine:
                 hint=f"If you are sure, re-run with --force: smartpm install {backend.name}:{name} --force",
             )
         before = backend.installed_version(name)
-        if before is not None and ref.version is None:
+        want = backend.canonical_version(ref.version) if ref.version else None
+        if before is not None and want is None:
             return ActionOutcome(backend.name, name, "install", True, before, before, "Already installed.", safety=report, skipped=True)
-        if before is not None and ref.version is not None and before == ref.version:
-            return ActionOutcome(backend.name, name, "install", True, before, before, f"{ref.version} is already installed.", safety=report, skipped=True)
+        if before is not None and want is not None and before == want:
+            return ActionOutcome(backend.name, name, "install", True, before, before, f"{want} is already installed.", safety=report, skipped=True)
         if before is not None:
-            self._enforce_pin(backend, name, ref.version)
+            self._enforce_pin(backend, name, want)
         result = backend.install(name, ref.version)
-        outcome = self._record("install", backend, name, before, result, expected=ref.version)
+        outcome = self._record("install", backend, name, before, result, expected=want)
         outcome.safety = report
         return outcome
+
+    def use(self, ref: PackageRef) -> ActionOutcome:
+        """Switch an app to another installed side-by-side version (direct backends)."""
+        if not ref.version:
+            raise SmartpmError("Which version?", hint=f"smartpm use {ref}@<version>   (see: smartpm info {ref})")
+        backend, name = self.resolve_installed(ref)
+        want = backend.canonical_version(ref.version)
+        before = backend.installed_version(name)
+        if before is None:
+            raise SmartpmError(f"{backend.name}:{name} is not installed.", hint=f"smartpm install {backend.name}:{name}@{want}")
+        if before == want:
+            return ActionOutcome(backend.name, name, "use", True, before, before, f"Already using {want}.", skipped=True)
+        self._enforce_pin(backend, name, want)
+        result = backend.use(name, ref.version)
+        if result is None:
+            raise SmartpmError(
+                f"{backend.display} cannot keep several versions side by side.",
+                hint=f"Install the version instead: smartpm install {backend.name}:{name}@{want}",
+            )
+        return self._record("use", backend, name, before, result, expected=want)
 
     def uninstall(self, ref: PackageRef) -> ActionOutcome:
         """Remove a package."""
@@ -252,7 +273,7 @@ class Engine:
         entry = self.db.entry(entry_id) if entry_id else self.db.last_successful_change()
         if entry is None:
             raise SmartpmError("Nothing to roll back.", hint="See history: smartpm history")
-        if entry.status != "ok" or entry.op not in ("install", "uninstall", "upgrade", "rollback"):
+        if entry.status != "ok" or entry.op not in ("install", "uninstall", "upgrade", "rollback", "use"):
             raise SmartpmError(f"History entry #{entry.id} ({entry.op}, {entry.status}) cannot be undone.", hint="See history: smartpm history")
         backend = self.backend_for(entry.ecosystem, entry.scope)
         current = backend.installed_version(entry.name)

@@ -37,3 +37,13 @@ Captured with `SMARTPM_CAPTURE_DIR` during live install/upgrade/downgrade/uninst
 | `dotnet/` | NuGet API responses (real) and hand-made `dotnet tool` tables |
 | `cargo/`, `go/`, `gem/`, `conda/` | registry API responses (crates.io, proxy.golang.org, rubygems.org, anaconda.org) plus documented CLI formats |
 | `apt/`, `dnf/`, `pacman/`, `brew/` | documented formats (Ubuntu 24.04, Fedora 41, Arch), names/versions from the archlinux.org and formulae.brew.sh APIs |
+
+## Phase 3 (2026-12-14)
+
+| Folder | Source |
+|---|---|
+| `github/release_*_latest.json`, `repo_*.json`, `releases_fzf.json` | **real** GitHub REST API responses for junegunn/fzf, jqlang/jq and BurntSushi/ripgrep, trimmed to the fields smartpm reads |
+| `github/fzf_0.75.0_checksums.txt`, `jq_sha256sum.txt`, `ripgrep-...-msvc.zip.sha256` | **real** checksum files as published (the ripgrep one is CertUtil output with CRLF) |
+| `github/not_found.json` | **real** 404 body for a missing repository |
+
+Pipeline tests build their own zip/tar archives at test time; no release binaries are stored.

@@ -1,0 +1,17 @@
+{
+ "full_name": "jqlang/jq",
+ "name": "jq",
+ "owner": {
+  "login": "jqlang",
+  "type": "Organization"
+ },
+ "description": "Command-line JSON processor",
+ "html_url": "https://github.com/jqlang/jq",
+ "created_at": "2012-07-18T19:57:25Z",
+ "pushed_at": "2026-12-11T07:58:59Z",
+ "archived": false,
+ "disabled": false,
+ "stargazers_count": 36646,
+ "license": "NOASSERTION",
+ "fork": false
+}

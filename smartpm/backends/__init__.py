@@ -11,6 +11,7 @@ from smartpm.backends.cargo import CargoBackend
 from smartpm.backends.choco import ChocoBackend
 from smartpm.backends.composer import ComposerBackend
 from smartpm.backends.conda import CondaBackend
+from smartpm.backends.direct import GithubBackend, UrlBackend
 from smartpm.backends.dnf import DnfBackend
 from smartpm.backends.dotnet import DotnetToolBackend
 from smartpm.backends.gem import GemBackend
@@ -30,6 +31,8 @@ BACKEND_CLASSES: dict[str, type[Backend]] = {
     for cls in (
         # apps
         WingetBackend, MsStoreBackend, ScoopBackend, ChocoBackend, AptBackend, DnfBackend, PacmanBackend, BrewBackend,
+        # smartpm's own installer (portable apps)
+        GithubBackend, UrlBackend,
         # language / tool ecosystems
         PypiBackend, NpmBackend, ComposerBackend, CargoBackend, DotnetToolBackend, PsGalleryBackend,
         GoBackend, GemBackend, CondaBackend,

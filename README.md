@@ -49,6 +49,11 @@ The roadmap is below.
 
 ## Install
 
+**New to smartpm? Read the step-by-step [user manual](docs/MANUAL.md).** Changes per version: [CHANGELOG](CHANGELOG.md).
+
+Before the first release, install from source: `python -m pip install git+https://github.com/harshal3019/CMD_CONSOLE.git`
+(or clone and `python -m pip install -e .`, see *Development*).
+
 Once the first release is published:
 
 | How | Command | Update with |
@@ -571,7 +576,18 @@ Attach those files to a bug report; they become test fixtures.
 
 ## Releasing (maintainers)
 
-1. Bump `__version__` in `smartpm/__init__.py` (the only place the version lives), commit.
+**Checklist for the first release (v0.1.0):**
+
+- [ ] pypi.org: *Your projects -> Publishing -> Add a pending publisher* (values in step 3).
+- [ ] GitHub *Settings -> Environments*: create `pypi` (optionally require your approval).
+- [ ] GitHub *Settings -> General -> Default branch*: `main`.
+- [ ] CI is green on `main` (Actions tab).
+- [ ] `CHANGELOG.md` has a section for the version.
+- [ ] `git tag v0.1.0 && git push origin v0.1.0`, then watch the *Release* workflow.
+- [ ] Submit the winget manifests (step 4); check `pipx install smartpm` on a clean machine.
+
+1. Bump `__version__` in `smartpm/__init__.py` (the only place the version lives), add a
+   `CHANGELOG.md` section, commit.
 2. `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` then runs the tests,
    builds the sdist/wheel and `smartpm-<version>-windows-x64.exe`, creates the GitHub release (exe,
    `SHA256SUMS.txt`, winget manifests) and publishes to PyPI.

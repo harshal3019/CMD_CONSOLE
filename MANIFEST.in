@@ -1,0 +1,6 @@
+# The sdist carries the full test suite (with its captured fixtures) so it can be tested offline.
+graft tests
+include CHANGELOG.md
+graft packaging
+graft docs
+global-exclude *.py[cod] __pycache__

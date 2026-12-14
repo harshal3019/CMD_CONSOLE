@@ -43,7 +43,8 @@ release = ["build>=1.2", "twine>=5", "pyinstaller>=6", "pillow>=10"]
 [project.urls]
 Homepage = "https://github.com/harshal3019/CMD_CONSOLE"
 Issues = "https://github.com/harshal3019/CMD_CONSOLE/issues"
-Changelog = "https://github.com/harshal3019/CMD_CONSOLE/releases"
+Changelog = "https://github.com/harshal3019/CMD_CONSOLE/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/harshal3019/CMD_CONSOLE/blob/main/docs/MANUAL.md"
 
 [project.scripts]
 smartpm = "smartpm.cli:main"

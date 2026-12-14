@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
+
+## 0.1.0 - first release
+
+The first public release. Everything below is new.
+
+### Package managers (17 backends)
+- **Windows:** winget, Microsoft Store (through winget's msstore source), Scoop, Chocolatey,
+  PowerShell Gallery.
+- **Languages:** PyPI (pip), npm, Composer, Cargo, .NET tools, Go, RubyGems, conda.
+- **Linux and macOS:** apt, dnf, pacman, Homebrew.
+- **Direct installs** for software with no package manager: `gh:owner/repo[@tag]` (GitHub
+  releases) and `url:https://...`, with the right file picked for this OS and CPU, SHA256 checks,
+  resumable downloads and side-by-side versions (`smartpm use`).
+- `--project` installs for Composer and .NET tool manifests.
+
+### Safety and undo
+- `smartpm check`: ALLOW / CAUTION / BLOCK before anything is installed (package age, downloads,
+  typosquatting of popular names, maintainers, a registry that can't be reached counts as unknown).
+- Every change is recorded in history; `smartpm rollback` undoes it. Pins, snapshots.
+- Update cooldown: releases younger than 7 days are skipped by default (`--cooldown N`).
+- npm install scripts are blocked by default (`--allow-scripts` to run them).
+- License policy (for example, deny GPL).
+
+### For sysadmins
+- `smartpm apply setup.yaml` / `smartpm export`: declarative, idempotent machine setup.
+- Policy files (local path, machine-wide, or an https URL): allowed ecosystems, packages, sources,
+  licenses, minimum safety verdict. `--force` never overrides policy.
+- Append-only audit log (`smartpm audit`).
+- Unattended mode: `--yes`, `--silent`, `--json` on every command, exit codes 0/1/2/3.
+- `smartpm sbom`: CycloneDX 1.6 JSON of everything installed, across all ecosystems.
+- Offline installs: `smartpm bundle create` / `smartpm bundle install`.
+
+### Smart features
+- `smartpm recommend "<task>"`: verified suggestions from a built-in catalog, optionally from
+  Claude (every suggested package is checked against its real registry first).
+- `smartpm why <pkg>`, `smartpm duplicates`, `smartpm clean`.
+- `smartpm setup`: in a cloned repo, installs the right Python/Node versions (uv, fnm) and the
+  dependencies, in one command.
+- Hardware-aware installs: the right PyTorch / llama.cpp build for your GPU and driver.
+- `smartpm upgrade <pkg> --explain`: release notes and the project files that use the package.
+- `smartpm serve`: local HTTP/JSON API (127.0.0.1 + token) for voice assistants.
+
+### Polish
+- Tab completion, `smartpm self-update`, plain-text-safe output (`--no-color`).
+- Standalone Windows exe (no Python needed), PyPI package, winget manifest.

@@ -1,0 +1,513 @@
+# smartpm user manual
+
+This manual shows how to install smartpm and use it day to day, step by step. For the full
+reference (every option, the architecture, how each feature was tested) see the
+[README](../README.md).
+
+- [1. Install smartpm](#1-install-smartpm)
+- [2. First run](#2-first-run)
+- [3. Naming packages](#3-naming-packages)
+- [4. Everyday commands](#4-everyday-commands)
+- [5. Undo, pins and history](#5-undo-pins-and-history)
+- [6. Safety features](#6-safety-features)
+- [7. Set up a whole machine from a file](#7-set-up-a-whole-machine-from-a-file)
+- [8. Set up a cloned project](#8-set-up-a-cloned-project)
+- [9. GPU-aware installs](#9-gpu-aware-installs)
+- [10. Machines without internet](#10-machines-without-internet)
+- [11. Free up disk space](#11-free-up-disk-space)
+- [12. Claude suggestions (optional)](#12-claude-suggestions-optional)
+- [13. Voice assistant API](#13-voice-assistant-api)
+- [14. Policies for a team or company](#14-policies-for-a-team-or-company)
+- [15. Scripts and scheduled tasks](#15-scripts-and-scheduled-tasks)
+- [16. Where smartpm keeps its files](#16-where-smartpm-keeps-its-files)
+- [17. Troubleshooting](#17-troubleshooting)
+
+---
+
+## 1. Install smartpm
+
+Pick **one** way.
+
+### a) Standalone exe (Windows, no Python needed)
+
+After the first release is published:
+
+```powershell
+winget install harshal3019.smartpm
+```
+
+or download `smartpm-<version>-windows-x64.exe` from the
+[releases page](https://github.com/harshal3019/CMD_CONSOLE/releases), rename it to `smartpm.exe`
+and put it in a folder that is on your PATH.
+
+### b) With Python 3.10 or newer (Windows, Linux, macOS)
+
+After the first release is published:
+
+```powershell
+pipx install smartpm          # recommended: its own isolated environment
+# or
+python -m pip install smartpm
+```
+
+### c) From the source code (works today, before any release)
+
+```powershell
+git clone https://github.com/harshal3019/CMD_CONSOLE.git
+cd CMD_CONSOLE
+python -m pip install -e .
+```
+
+`-e` means "editable": when you `git pull` new code, smartpm uses it straight away.
+
+If `smartpm` is "not recognized" after installing, use `python -m smartpm` instead (same commands),
+or add Python's `Scripts` folder to your PATH.
+
+### Check it works
+
+```powershell
+smartpm --version
+smartpm doctor
+```
+
+### Optional: tab completion
+
+```powershell
+smartpm --install-completion     # then open a new terminal
+```
+
+Now `smartpm ins<Tab>` completes to `smartpm install`.
+
+### Update smartpm later
+
+```powershell
+smartpm self-update --check      # is there a newer version?
+smartpm self-update              # update it the same way it was installed
+```
+
+---
+
+## 2. First run
+
+```powershell
+smartpm doctor
+```
+
+`doctor` lists every package manager smartpm knows (winget, Scoop, Chocolatey, pip, npm, cargo,
+...), which ones are installed on this machine, and the exact command to install a missing one.
+smartpm does not replace these tools; it drives them for you, safely and with undo.
+
+Try a few read-only commands; they change nothing:
+
+```powershell
+smartpm search ripgrep           # search every available package manager
+smartpm info pip:requests        # details from the registry
+smartpm check pip:requests       # safety verdict: ALLOW / CAUTION / BLOCK
+smartpm list                     # everything installed, all managers
+smartpm outdated                 # what can be upgraded
+```
+
+---
+
+## 3. Naming packages
+
+A package is written as:
+
+```
+[manager:]name[@version]
+```
+
+| You type | Means |
+|---|---|
+| `git` | find "git" in the app managers (winget, then Scoop, then Chocolatey on Windows) |
+| `winget:Git.Git` | exactly this winget id |
+| `pip:requests` | the latest requests from PyPI |
+| `pip:requests@2.31.0` | exactly that version (installs, upgrades or downgrades) |
+| `npm:typescript` | a global npm package |
+| `scoop:extras/vscode` | Scoop, from the extras bucket |
+| `cargo:ripgrep`, `go:...`, `gem:rake`, `dotnet:dotnet-ef` | other language managers |
+| `apt:git`, `dnf:git`, `pacman:git`, `brew:git` | Linux / macOS system packages |
+| `gh:junegunn/fzf` | the latest release from a GitHub repository |
+| `gh:junegunn/fzf@0.74.5` | that release |
+| `https://example.com/tool-1.2.0-windows-x64.zip` | one file from a URL |
+
+The README has the full list of prefixes and their short forms.
+
+---
+
+## 4. Everyday commands
+
+### Install
+
+```powershell
+smartpm install git npm:typescript pip:requests@2.31.0
+```
+
+smartpm then:
+1. checks each package (safety check and your policy, if you have one),
+2. shows a plan (what will be installed, which version, from where),
+3. asks "Proceed?". Type `y`.
+
+See the plan without changing anything:
+
+```powershell
+smartpm install pip:requests --dry-run
+```
+
+Skip the question (for scripts): put `--yes` (or `-y`) **before** the command:
+
+```powershell
+smartpm --yes install git
+```
+
+### Upgrade
+
+```powershell
+smartpm outdated                     # what is old
+smartpm upgrade pip:requests         # one package
+smartpm upgrade --all                # everything (pinned packages are skipped)
+smartpm upgrade --all -e npm         # only npm packages
+smartpm upgrade pip:requests --explain   # what changed in the new version, then asks
+```
+
+### Remove
+
+```powershell
+smartpm uninstall npm:typescript
+smartpm why pip:idna      # first: does anything still need it?
+```
+
+### Find software for a job
+
+```powershell
+smartpm recommend "pdf editor"
+smartpm recommend "json in terminal" --explain-score
+```
+
+### Other useful commands
+
+```powershell
+smartpm duplicates        # the same app installed by two managers (e.g. git via winget AND scoop)
+smartpm hardware          # your GPU, driver and CUDA/Vulkan support
+smartpm sbom sbom.json    # list of everything installed, in the CycloneDX format
+smartpm --help            # all commands
+smartpm install --help    # all options of one command
+```
+
+---
+
+## 5. Undo, pins and history
+
+Every change is recorded.
+
+```powershell
+smartpm history           # newest first, with from -> to versions
+smartpm rollback          # undo the last change
+smartpm rollback 12       # undo change number 12 from history
+```
+
+Rollback reinstalls the previous version, or removes what was newly installed.
+
+Pins stop a package from being upgraded:
+
+```powershell
+smartpm pin pip:requests          # keep the version installed now
+smartpm pin pip:requests@2.31.0   # keep this version
+smartpm pins                      # list pins
+smartpm unpin pip:requests
+```
+
+Snapshots record the whole machine so you can compare later:
+
+```powershell
+smartpm snapshot save before-update
+smartpm snapshot diff before-update
+smartpm snapshot list
+```
+
+Several versions of a GitHub/URL app can be installed side by side; switch with:
+
+```powershell
+smartpm use gh:junegunn/fzf@0.74.5
+```
+
+---
+
+## 6. Safety features
+
+These are on by default; you don't need to do anything.
+
+| Feature | What it does | How to change it |
+|---|---|---|
+| Safety check | Every install is checked first: package age, downloads, look-alike names of popular packages (typosquatting). BLOCK stops the install. | `--force` installs anyway (not recommended) |
+| Update cooldown | Releases younger than 7 days are skipped; the newest older release is used. Most malicious releases are pulled within days. | `--cooldown 0` turns it off once; `--cooldown 14` waits longer |
+| npm install scripts | npm packages are installed with their install scripts turned off. | `--allow-scripts` |
+| Checksums | GitHub/URL downloads are checked with SHA256; a mismatch installs nothing. | - |
+
+Exact versions you ask for (`pip:requests@2.31.0`) are never changed by the cooldown.
+
+---
+
+## 7. Set up a whole machine from a file
+
+Write `setup.yaml`:
+
+```yaml
+version: 1
+packages:                      # on every OS
+  - pip:httpie
+  - gh:junegunn/fzf@0.74.5
+  - ref: npm:typescript
+    pin: true
+os:
+  windows:
+    packages: [winget:Git.Git, winget:Microsoft.VisualStudioCode]
+  linux:
+    packages: [apt:git]
+```
+
+Then:
+
+```powershell
+smartpm apply setup.yaml --dry-run     # only show the plan
+smartpm apply setup.yaml               # do it (asks first)
+smartpm --yes apply setup.yaml         # do it without asking (new PCs, scripts)
+```
+
+Running it again changes nothing ("Nothing to do"), so it is safe to run every day.
+
+Make a setup file from a machine you already like:
+
+```powershell
+smartpm export my-pc.yaml
+```
+
+(It lists *everything*, including system runtimes; delete the lines you don't want.)
+
+---
+
+## 8. Set up a cloned project
+
+In any cloned repository:
+
+```powershell
+cd my-project
+smartpm setup --dry-run     # see what it would do
+smartpm setup               # do it
+```
+
+smartpm reads files like `.nvmrc`, `.python-version`, `package.json`, `requirements.txt`,
+`pyproject.toml`, `composer.json`, `Cargo.toml`, `go.mod`, `Gemfile` and `Dockerfile`, then:
+
+- installs the right **Node** version with fnm and the right **Python** version with uv (both are
+  installed for you if missing, no admin needed),
+- installs the dependencies with the project's own tool (npm, pnpm, yarn, uv, poetry, composer,
+  cargo, ...).
+
+Run it again after a `git pull`: only the steps whose files changed run again.
+
+---
+
+## 9. GPU-aware installs
+
+```powershell
+smartpm hardware
+```
+
+shows your GPU and which build smartpm will pick. Then normal installs choose the right build:
+
+```powershell
+smartpm install pip:torch              # CUDA build if your NVIDIA driver supports it, else CPU
+smartpm install gh:ggml-org/llama.cpp  # CUDA / ROCm / Vulkan / Metal / CPU build
+```
+
+If your driver is too old, smartpm warns you and tells you what to update.
+
+---
+
+## 10. Machines without internet
+
+On a machine **with** internet (same OS and CPU type as the target):
+
+```powershell
+smartpm bundle create setup.yaml D:\bundle     # D:\bundle must be empty or new
+```
+
+Copy the folder (USB drive, LAN share) to the offline machine, then there:
+
+```powershell
+smartpm bundle install D:\bundle
+```
+
+Every file is checked against the checksums in `bundle.json` first. Supported: PyPI and npm
+packages (with all their dependencies) and GitHub/URL downloads. winget, Scoop, Chocolatey and
+apt items are listed as skipped, because those tools can't install from local files.
+
+---
+
+## 11. Free up disk space
+
+```powershell
+smartpm clean --dry-run                 # only show sizes
+smartpm clean --caches                  # empty the package-manager caches
+smartpm clean --orphans                 # remove unused dependencies (apt, dnf, pacman, brew)
+smartpm clean --duplicates --keep winget   # remove second copies, keep the winget one
+smartpm clean --caches -e pypi          # only pip's cache
+```
+
+---
+
+## 12. Claude suggestions (optional)
+
+Without this, smartpm uses its built-in, verified catalog. With it, `recommend` and
+`upgrade --explain` also ask Claude.
+
+1. Get a key from the Claude Console (console.anthropic.com).
+2. Set it:
+
+   ```powershell
+   setx ANTHROPIC_API_KEY "sk-ant-..."     # then open a new terminal
+   ```
+
+3. Use it:
+
+   ```powershell
+   smartpm recommend "edit videos" --ai
+   smartpm upgrade pip:requests --explain
+   ```
+
+Every package Claude suggests is checked against its real registry before it is shown. Only your
+question, the OS name and the list of managers are sent, never what you have installed. Turn it off
+with `SMARTPM_LLM=off`.
+
+---
+
+## 13. Voice assistant API
+
+`smartpm serve` lets another program on **this** computer (for example a voice assistant) use
+smartpm over HTTP.
+
+```powershell
+smartpm serve --show-token      # copy this token into your assistant
+smartpm serve                   # runs on http://127.0.0.1:8765 until Ctrl+C
+```
+
+The flow: the assistant asks for a **plan**, reads the sentence in `say` aloud, and only after you
+say yes calls **confirm**.
+
+```python
+import httpx
+H = {"Authorization": "Bearer " + TOKEN}
+plan = httpx.post("http://127.0.0.1:8765/v1/plan",
+                  json={"action": "install", "refs": ["7zip"]}, headers=H).json()
+speak(plan["say"])               # "I will install ... Shall I go ahead?"
+if user_said_yes():
+    httpx.post("http://127.0.0.1:8765/v1/confirm", json={"plan_id": plan["plan_id"]}, headers=H)
+```
+
+Other calls: `POST /v1/recommend` `{"task": "pdf editor"}`, `POST /v1/check`
+`{"ref": "pip:requests"}`, `GET /v1/history`, `GET /v1/health`. A plan works once, within 5
+minutes. Only programs on this computer can connect; every call except health needs the token.
+`smartpm serve --new-token` replaces a leaked token.
+
+---
+
+## 14. Policies for a team or company
+
+A policy file decides what may be installed. Save it as `policy.yaml`:
+
+```yaml
+ecosystems:
+  deny: [msstore]
+packages:
+  deny: ["npm:event-stream"]
+min_verdict: ALLOW            # refuse CAUTION too, not only BLOCK
+cooldown_days: 7
+licenses:
+  deny: ["GPL-*", "AGPL-*"]
+```
+
+Put it in one of these places (first one found wins):
+
+1. the path or https URL in the `SMARTPM_POLICY` environment variable,
+2. `C:\ProgramData\smartpm\policy.yaml` (Windows, whole machine) or `/etc/smartpm/policy.yaml`,
+3. `policy.yaml` in smartpm's own folder (see section 16).
+
+```powershell
+smartpm policy show          # which policy is active, and from where
+smartpm audit                # who changed what, when, with which command
+```
+
+`--force` never overrides a policy. A broken policy file blocks all installs until it's fixed.
+
+---
+
+## 15. Scripts and scheduled tasks
+
+Global options go **before** the command:
+
+```powershell
+smartpm --yes --silent upgrade --all      # no questions, no output
+smartpm --json outdated                   # machine-readable output
+smartpm --no-color list > packages.txt
+```
+
+Check the exit code (`$LASTEXITCODE` in PowerShell, `$?` in bash):
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | failed |
+| 2 | blocked (policy, safety check or pin) |
+| 3 | partly done (some packages worked, some didn't) |
+
+Without `--yes`, a script that can't answer a question is refused (exit 1) instead of hanging.
+
+Example: Windows scheduled task every night:
+
+```powershell
+schtasks /Create /SC DAILY /ST 02:00 /TN "smartpm upgrade" /TR "smartpm --yes --silent upgrade --all"
+```
+
+---
+
+## 16. Where smartpm keeps its files
+
+| What | Windows | Linux / macOS |
+|---|---|---|
+| History, pins, settings, caches, policy.yaml, API token | `%LOCALAPPDATA%\smartpm` | `~/.local/share/smartpm` |
+| Apps from GitHub/URL installs | `...\smartpm\apps\<app>\<version>` | same, under the folder above |
+| Their commands (added to your PATH once) | `...\smartpm\bin` | same |
+
+Useful environment variables:
+
+| Variable | Does |
+|---|---|
+| `SMARTPM_HOME` | use another folder instead of the one above |
+| `SMARTPM_POLICY` | policy file path or https URL |
+| `GITHUB_TOKEN` | more GitHub API requests per hour (60 → 5,000); sent only to api.github.com |
+| `ANTHROPIC_API_KEY` | enables the Claude features |
+| `SMARTPM_LLM=off` | turns the Claude features off |
+| `NO_COLOR=1` | no colours |
+
+To remove smartpm completely: `pipx uninstall smartpm` / `pip uninstall smartpm` /
+`winget uninstall harshal3019.smartpm`, then delete the folder above.
+
+---
+
+## 17. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `smartpm` is not recognized | use `python -m smartpm ...`, or add Python's Scripts folder to PATH, or open a new terminal after installing |
+| "No such option: --yes" | put `--yes` before the command: `smartpm --yes install git` |
+| A package manager is "not available" | run `smartpm doctor`; it prints the command that installs it |
+| Chocolatey says it needs admin | open the terminal with "Run as administrator" |
+| "Could not reach the registry" | a network problem; try again. Behind a company proxy, set `HTTPS_PROXY` |
+| GitHub "rate limit" | set `GITHUB_TOKEN` (a GitHub personal access token, no scopes needed) |
+| Install blocked (exit 2) | `smartpm check <pkg>` shows why; `smartpm policy show` shows the policy |
+| A command from a `gh:` install doesn't run | open a new terminal (PATH was just updated) |
+| Something went wrong | `smartpm history`, then `smartpm rollback` |
+
+Found a bug? Open an issue at https://github.com/harshal3019/CMD_CONSOLE/issues with the command
+you ran and its output (add `--json` for more detail).

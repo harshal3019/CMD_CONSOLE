@@ -67,8 +67,10 @@ jobs:
         run: |
           $exe = Get-ChildItem release/*.exe | Select-Object -First 1
           & $exe.FullName --version
-          & $exe.FullName --json doctor | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($cmd in @(@("--json", "doctor"), @("--json", "hardware"), @("--json", "policy", "show"))) {
+            & $exe.FullName @cmd | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Error "smartpm $cmd failed"; exit 1 }
+          }
       - name: winget manifests and checksums
         shell: pwsh
         run: |

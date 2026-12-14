@@ -20,7 +20,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from smartpm.backends.base import Backend, normalize_software
-from smartpm.direct.assets import Asset, asset_ext, checksum_candidates, digest_sha256, parse_checksum, pick_asset
+from smartpm.direct.assets import (Asset, asset_ext, checksum_candidates, companion_assets, current_arch, current_os,
+                                   digest_sha256, has_accelerator, parse_checksum, pick_asset)
 from smartpm.direct.download import Downloader
 from smartpm.direct.store import AppManifest, AppStore, VersionRecord, command_of, extract, find_commands, now
 from smartpm.direct.userpath import ensure_user_path
@@ -152,38 +153,58 @@ class DirectBackend(Backend):
             return from_api, "github digest", None
         return None, None, None
 
+    def _pick(self, assets: list[Asset]) -> Asset | None:
+        if any(has_accelerator(a.name) for a in assets):
+            return pick_asset(assets, hw=self._hardware(), gpu_aware=True)
+        return pick_asset(assets)
+
+    def _fetch_verified(self, app: str, asset: Asset, assets: list[Asset]) -> tuple[Path | None, str | None, str | None, OpResult | None]:
+        """Download ``asset`` and check its SHA256: (path, sha256, verified_by, error)."""
+        expected, verified_by, err = self._expected_sha(asset, assets)
+        if err:
+            return None, None, None, OpResult(False, 1, err)
+        dl = self.downloader.fetch(asset.url, self.store.root / "cache" / app / asset.name, asset.size)
+        if dl.error or dl.path is None:
+            return None, None, None, OpResult(False, 1, dl.error or "Download failed.", hint="Run the same command again to resume.")
+        if expected and dl.sha256 != expected:
+            dl.path.unlink(missing_ok=True)
+            return None, None, None, OpResult(False, 1, f"SHA256 mismatch for {asset.name}: expected {expected}, got {dl.sha256}. "
+                                                        "The download was deleted; nothing was installed.")
+        return dl.path, dl.sha256, verified_by, None
+
     def _install_asset(self, app: str, source: str, version: str | None, tag: str | None,
                        asset: Asset, assets: list[Asset]) -> OpResult:
         m = self.store.load(app) or AppManifest(app, self.name, source)
         if version and version in m.versions:
             # Already unpacked side by side: just switch to it.
             return self.use(source, version) or OpResult(False, 1, "switch failed")
-        expected, verified_by, err = self._expected_sha(asset, assets)
-        if err:
-            return OpResult(False, 1, err)
-        cache = self.store.root / "cache" / app
-        dl = self.downloader.fetch(asset.url, cache / asset.name, asset.size)
-        if dl.error or dl.path is None:
-            return OpResult(False, 1, dl.error or "Download failed.", hint="Run the same command again to resume.")
-        if expected and dl.sha256 != expected:
-            dl.path.unlink(missing_ok=True)
-            return OpResult(False, 1, f"SHA256 mismatch for {asset.name}: expected {expected}, got {dl.sha256}. "
-                                      "The download was deleted; nothing was installed.")
-        version = version or f"sha-{dl.sha256[:12]}"
+        path, sha, verified_by, fail = self._fetch_verified(app, asset, assets)
+        if fail:
+            return fail
+        version = version or f"sha-{sha[:12]}"
         if version in m.versions:  # url: installs identified by content
-            dl.path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
             return self.use(source, version) or OpResult(False, 1, "switch failed")
+        companions = companion_assets(asset, assets, current_os(), current_arch())
+        extra: list[Path] = []
+        for comp in companions:  # e.g. CUDA runtime DLLs a GPU build needs next to it
+            cpath, _, _, cfail = self._fetch_verified(app, comp, assets)
+            if cfail:
+                return cfail
+            extra.append(cpath)
         staging = self.store.staging_dir(app, version)
         if staging.exists():
             shutil.rmtree(staging)
         try:
             if asset_ext(asset.name) == ".msi":
-                res = self.runner.run("msiexec", ["/a", str(dl.path), "/qn", f"TARGETDIR={staging}"], timeout=900)
+                res = self.runner.run("msiexec", ["/a", str(path), "/qn", f"TARGETDIR={staging}"], timeout=900)
                 if not res.ok:
                     raise SmartpmError(f"msiexec could not unpack {asset.name} (exit {res.returncode}).")
             else:
-                extract(dl.path, staging, command_name=_command_for(app))
+                extract(path, staging, command_name=_command_for(app))
             bins = find_commands(staging, windows=self.store.windows)
+            if bins and extra:
+                _merge_companions(extra, bins[0].parent, staging)
             if not bins:
                 listing = ", ".join(sorted(p.name for p in staging.iterdir())[:10])
                 raise SmartpmError(f"No commands found in {asset.name} (contains: {listing}).")
@@ -195,14 +216,29 @@ class DirectBackend(Backend):
         if final.exists():
             shutil.rmtree(final)
         os.replace(staging, final)
-        dl.path.unlink(missing_ok=True)
-        m.versions[version] = VersionRecord(version, tag, asset.name, asset.url, dl.sha256 or "", verified_by, bins, now())
+        for p_ in [path, *extra]:
+            p_.unlink(missing_ok=True)
+        m.versions[version] = VersionRecord(version, tag, asset.name, asset.url, sha or "", verified_by, bins, now())
         m.current = version
         self.store.save(m)
         created, skipped = self.store.write_shims(m)
-        check = f"SHA256 verified ({verified_by})" if verified_by else f"no published checksum; recorded SHA256 {dl.sha256}"
+        check = f"SHA256 verified ({verified_by})" if verified_by else f"no published checksum; recorded SHA256 {sha}"
         msg = f"Installed {app} {version} from {asset.name}: {check}. Commands: {', '.join(created) or 'none'}." + _skipped_note(skipped)
+        if companions:
+            msg += f" Also unpacked {', '.join(c.name for c in companions)} next to it."
         return OpResult(True, 0, msg, hint=ensure_user_path(self.store.bin))
+
+
+def _merge_companions(archives: list[Path], target: Path, staging: Path) -> None:
+    """Unpack runtime-library archives and put their files next to the program's binaries."""
+    for i, archive in enumerate(archives):
+        tmp = staging.parent / f"{staging.name}.companion{i}"
+        shutil.rmtree(tmp, ignore_errors=True)
+        extract(archive, tmp, command_name="")
+        for f in tmp.rglob("*"):
+            if f.is_file() and not (target / f.name).exists():
+                shutil.move(str(f), str(target / f.name))
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _cmp_key(v: str):
@@ -273,6 +309,21 @@ class GithubBackend(DirectBackend):
         for rel in self._releases(name):
             if normalize_tag(rel.get("tag_name", ""), repo) == want:
                 return rel
+        return None
+
+    def _newest_installable(self, name: str) -> tuple[dict, list[Asset], Asset] | None:
+        """Newest stable release (by publish date) that has a file for this machine.
+
+        Some projects publish every build as a prerelease (llama.cpp); only when no stable
+        release fits is the newest fitting prerelease used.
+        """
+        releases = sorted(self._releases(name), key=lambda r: r.get("published_at") or "", reverse=True)
+        for stable in (True, False):
+            for rel in [r for r in releases if bool(r.get("prerelease")) != stable][:20]:
+                assets = self._assets(rel)
+                asset = self._pick(assets)
+                if asset is not None:
+                    return rel, assets, asset
         return None
 
     @staticmethod
@@ -365,19 +416,31 @@ class GithubBackend(DirectBackend):
             return OpResult(False, 1, f"{name} has no {what}.", hint=f"See available versions: smartpm info gh:{name}")
         tag = rel.get("tag_name") or version or ""
         assets = self._assets(rel)
-        asset = pick_asset(assets)
+        asset = self._pick(assets)
+        if asset is None and version is None:
+            # Some repos mark an unrelated release "latest" (llama.cpp): use the newest one that fits.
+            newer = self._newest_installable(name)
+            if newer:
+                rel, assets, asset = newer
+                tag = rel.get("tag_name") or ""
         if asset is None:
             names = ", ".join(a.name for a in assets[:12]) or "no files"
             return OpResult(False, 1, f"No asset in {name} {tag} fits this OS/CPU (has: {names}).",
                             hint="Pick a file yourself: smartpm install url:<download URL>")
         app = self._app_name(short, name)
-        return self._install_asset(app, name, normalize_tag(tag, short), tag, asset, assets)
+        result = self._install_asset(app, name, normalize_tag(tag, short), tag, asset, assets)
+        if result.ok and rel.get("prerelease") and version is None:
+            result.message += f" Note: {tag} is a prerelease; {name} has no stable release with a build for this machine."
+        return result
 
     def upgrade(self, name: str) -> OpResult:
         m = self._manifest(name)
         if m is None:
             return OpResult(False, 1, f"{name} is not installed.")
         rel = self._release(m.source, None)
+        if rel is not None and self._pick(self._assets(rel)) is None:
+            newer = self._newest_installable(m.source)
+            rel = newer[0] if newer else rel
         if rel is None:
             return OpResult(False, 1, f"Could not read the latest release of {m.source}.")
         latest = normalize_tag(rel["tag_name"], m.source.split("/", 1)[1])

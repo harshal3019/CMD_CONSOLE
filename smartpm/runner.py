@@ -155,8 +155,9 @@ class Runner:
         args: Sequence[str],
         timeout: float | None = 1800,
         env: Mapping[str, str] | None = None,
+        cwd: str | os.PathLike[str] | None = None,
     ) -> RunResult:
-        """Run ``tool`` with ``args`` and return decoded, cleaned output."""
+        """Run ``tool`` with ``args`` (in ``cwd``) and return decoded, cleaned output."""
         prefix = self.which(tool)
         if prefix is None:
             return RunResult([tool, *args], 127, "", f"'{tool}' was not found on PATH.")
@@ -171,6 +172,7 @@ class Runner:
                 capture_output=True,
                 timeout=timeout,
                 env=full_env,
+                cwd=cwd,
             )
         except subprocess.TimeoutExpired:
             return RunResult(argv, 124, "", f"'{tool}' timed out after {timeout}s.")

@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from smartpm.http import Http
 from smartpm.models import (
@@ -23,6 +24,9 @@ from smartpm.models import (
 )
 from smartpm.runner import RunResult, Runner
 from smartpm.versions import compare_versions
+
+if TYPE_CHECKING:
+    from smartpm import hardware
 
 
 def normalize_software(name: str) -> str | None:
@@ -67,6 +71,23 @@ class Backend(ABC):
         self.runner = runner or Runner()
         self.http = http or Http()
         self.scope = scope
+
+    def _hardware(self) -> "hardware.Hardware":
+        """This machine's GPUs, detected once per backend and only when a package needs them."""
+        if getattr(self, "_hw", None) is None:
+            from smartpm import hardware
+
+            self._hw = hardware.detect(self.runner)
+        return self._hw
+
+    def hardware_notes(self, name: str) -> list[str]:
+        """Notes about GPU support for ``name`` on this machine (empty for most packages)."""
+        from smartpm import accel
+
+        if f"{self.name}:{name}".lower() not in accel.NOTES:
+            return []
+        choice = accel.notes_for(self.name, name, self._hardware())
+        return [("WARNING: " if choice.warning else "") + n for n in choice.notes] if choice else []
 
     @property
     def project(self) -> bool:
@@ -217,7 +238,7 @@ class Backend(ABC):
         else:
             cmp = compare_versions(current, target)
             action = "upgrade" if cmp < 0 else "downgrade" if cmp > 0 else "noop"
-        return Plan(self.name, name, action, current, target)
+        return Plan(self.name, name, action, current, target, notes=self.hardware_notes(name))
 
     # ----- actions -----------------------------------------------------
     @abstractmethod

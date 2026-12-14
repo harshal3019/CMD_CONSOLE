@@ -44,9 +44,10 @@ class FakeRunner:
     def which(self, tool: str) -> list[str] | None:
         return [tool] if tool in self.tools else None
 
-    def run(self, tool: str, args: Sequence[str], timeout=None, env=None) -> RunResult:
+    def run(self, tool: str, args: Sequence[str], timeout=None, env=None, cwd=None) -> RunResult:
         argv = [tool, *args]
         self.calls.append(argv)
+        self.cwds = getattr(self, "cwds", []) + [cwd]
         best = None
         for key, resp in self.responses.items():
             if tuple(argv[: len(key)]) == key and (best is None or len(key) > len(best[0])):

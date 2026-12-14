@@ -109,6 +109,8 @@ class Plan:
     from_version: str | None
     to_version: str | None
     command: list[str] | None = None
+    #: Hardware notes and warnings (which GPU build was chosen and why).
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass

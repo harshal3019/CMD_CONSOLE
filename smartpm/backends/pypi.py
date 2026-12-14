@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 
+from smartpm import accel
 from smartpm.backends.base import Backend
 from smartpm.models import (
     InstalledPackage,
@@ -20,6 +21,7 @@ from smartpm.models import (
     PackageInfo,
     SearchResult,
 )
+from smartpm.paths import data_dir
 from smartpm.runner import RunResult
 
 PYPI_URL = "https://pypi.org/pypi/{name}/json"
@@ -174,12 +176,55 @@ class PypiBackend(Backend):
             if p.get("name")
         ]
 
+    # ----- hardware-aware builds ------------------------------------------
+    def _target_python(self) -> tuple[str, str] | None:
+        """(``cp313``, ``win-amd64``) of the Python that will install, or None if it can't be asked."""
+        python = self._python()
+        if python is None:
+            return None
+        res = self.runner.run(python, ["-c", "import sys, sysconfig; "
+                                       "print(f'cp{sys.version_info[0]}{sys.version_info[1]}', sysconfig.get_platform())"], timeout=60)
+        parts = res.stdout.split()
+        return (parts[0], parts[1]) if res.ok and len(parts) == 2 else None
+
+    def gpu_choice(self, name: str, version: str | None = None) -> accel.Choice | None:
+        """How to install ``name`` for this machine's GPU; None for ordinary packages."""
+        key = normalize(name)
+        if key == "tensorflow":
+            return accel.tensorflow_notes(self._hardware())
+        if key not in accel.TORCH_PACKAGES:
+            return None
+        hw = self._hardware()
+        target = self._target_python()
+        if target is None:
+            return accel.Choice(notes=["Could not ask Python for its version; using the default PyPI build of PyTorch."], warning=True)
+        if hw.os == "darwin":
+            return accel.choose_torch(hw, [], *target)
+        wheels = accel.torch_wheels(self.http, data_dir())
+        if not wheels:
+            return accel.Choice(notes=["download.pytorch.org could not be reached; using the default PyPI build of PyTorch."], warning=True)
+        # torchvision/torchaudio versions differ from torch's, so only torch pins the build by version.
+        return accel.choose_torch(hw, wheels, *target, version=version if key == "torch" else None)
+
+    def hardware_notes(self, name: str) -> list[str]:
+        choice = self.gpu_choice(name)
+        return [("WARNING: " if choice.warning else "") + n for n in choice.notes] if choice else []
+
+    def _install_args(self, name: str, version: str | None, upgrade: bool = False) -> list[str]:
+        choice = self.gpu_choice(name, version)
+        spec = name
+        if choice and choice.variant == "and-cuda" and "[" not in name:
+            spec = f"{name}[and-cuda]"
+        if version:
+            spec += f"=={version}"
+        return ["install", *(["--upgrade"] if upgrade else []), spec, *(choice.args if choice else [])]
+
     def install(self, name: str, version: str | None = None) -> OpResult:
-        return self.op_result(self._pip(["install", f"{name}=={version}" if version else name]))
+        return self.op_result(self._pip(self._install_args(name, version)))
 
     def uninstall(self, name: str) -> OpResult:
         args = ["uninstall", name] if self._uv() else ["uninstall", "-y", name]
         return self.op_result(self._pip(args))
 
     def upgrade(self, name: str) -> OpResult:
-        return self.op_result(self._pip(["install", "--upgrade", name]))
+        return self.op_result(self._pip(self._install_args(name, None, upgrade=True)))

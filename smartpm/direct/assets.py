@@ -14,6 +14,10 @@ import platform
 import re
 import sys
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from smartpm.hardware import Hardware
 
 # ----- this machine --------------------------------------------------------------
 
@@ -44,7 +48,7 @@ def current_arch() -> str:
 # ----- token tables --------------------------------------------------------------
 OS_TOKENS = {
     "windows": {"windows", "win", "win64", "win32", "msvc", "mingw", "mingw32", "mingw64"},
-    "linux": {"linux", "linux64", "linux32"},
+    "linux": {"linux", "linux64", "linux32", "ubuntu", "debian", "fedora", "musllinux", "manylinux"},
     "darwin": {"darwin", "macos", "mac", "osx", "apple", "universal"},
 }
 FOREIGN_OS = {"freebsd", "openbsd", "netbsd", "android", "illumos", "solaris", "dragonfly", "aix", "ios", "wasm", "wasi", "js"}
@@ -115,8 +119,77 @@ def _tokens(name: str) -> set[str]:
     return {t for t in toks if t}
 
 
-def score_asset(name: str, os_name: str, arch: str) -> int | None:
-    """Higher is better; None = unusable on this OS/CPU."""
+# ----- accelerators (GPU builds) -------------------------------------------------------------
+CUDA_RE = re.compile(r"(?:^|[-_.])cuda[-_]?(\d+)(?:\.(\d+))?|(?:^|[-_.+])cu(\d{2})(\d)(?=$|[-_.])")
+#: Build flavours that need a GPU runtime; "cpu" marks an explicit CPU build.
+ACCEL_TOKENS = {"vulkan", "rocm", "hip", "sycl", "openvino", "opencl", "metal", "snapdragon", "adreno", "npu",
+                "zdnn", "directml", "kompute", "cpu", "cuda"}
+
+
+def cuda_version_in(name: str) -> str | None:
+    """CUDA version a build targets: "cuda-12.4" -> "12.4", "cu124" -> "12.4"."""
+    m = CUDA_RE.search(name.lower())
+    if not m:
+        return None
+    if m.group(1):
+        return f"{m.group(1)}.{m.group(2) or 0}"
+    return f"{m.group(3)}.{m.group(4)}"
+
+
+def has_accelerator(name: str) -> bool:
+    """True if the file name says which GPU/CPU runtime it is built for."""
+    return bool(cuda_version_in(name)) or bool(_tokens(name) & ACCEL_TOKENS)
+
+
+def _vt(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def accelerator_score(name: str, hw: Hardware | None) -> int | None:
+    """Score for the GPU flavour of a build on this hardware (None = cannot run here).
+
+    NVIDIA: the newest CUDA build the driver supports (driver CUDA from nvidia-smi), then Vulkan,
+    then CPU. AMD/Intel: Vulkan, then CPU (ROCm/SYCL only when their runtime is installed).
+    Apple Silicon: Metal. Unknown hardware: CPU builds only.
+    """
+    low, toks = name.lower(), _tokens(name)
+    if low.startswith("cudart"):
+        return None  # CUDA runtime libraries: installed only next to a CUDA build (companion_assets)
+    cuda = cuda_version_in(name)
+    if cuda:
+        if hw is None or not hw.nvidia or not hw.cuda_driver or _vt(cuda) > _vt(hw.cuda_driver):
+            return None
+        major, minor = (_vt(cuda) + (0, 0))[:2]
+        return 60 + major * 2 + (1 if minor >= 5 else 0)
+    vendors = hw.vendors if hw else set()
+    if "vulkan" in toks:
+        return 30 if hw and hw.gpus and hw.vulkan else None
+    if toks & {"rocm", "hip"}:
+        return 50 if "amd" in vendors and hw and hw.rocm else None
+    if toks & {"sycl", "openvino"}:
+        return 35 if "intel" in vendors and (os.environ.get("ONEAPI_ROOT") or os.environ.get("INTEL_OPENVINO_DIR")) else None
+    if "metal" in toks:
+        return 50 if hw and hw.apple_silicon else None
+    if toks & {"opencl", "snapdragon", "adreno", "npu", "zdnn", "directml", "kompute"}:
+        return None  # special hardware/runtimes smartpm does not detect
+    return 10  # explicit "cpu" build, or a build without a GPU flavour
+
+
+def companion_assets(chosen: Asset, assets: list[Asset], os_name: str, arch: str) -> list[Asset]:
+    """Runtime libraries a GPU build needs next to it (llama.cpp's ``cudart-...-cuda-12.4-x64.zip``)."""
+    cuda = cuda_version_in(chosen.name)
+    if not cuda:
+        return []
+    out = []
+    for a in assets:
+        if a.name.lower().startswith("cudart") and cuda_version_in(a.name) == cuda and \
+                score_asset(a.name[len("cudart"):].lstrip("-_"), os_name, arch) is not None:
+            out.append(a)
+    return out
+
+
+def score_asset(name: str, os_name: str, arch: str, hw: Hardware | None = None, gpu_aware: bool = False) -> int | None:
+    """Higher is better; None = unusable on this OS/CPU (or, with ``gpu_aware``, this GPU)."""
     ext = asset_ext(name)
     if ext not in EXT_PREFERENCE[os_name] or ext in REJECT_EXT:
         return None
@@ -169,16 +242,28 @@ def score_asset(name: str, os_name: str, arch: str) -> int | None:
         score -= 60  # an installer, not the portable program
     if "debug" in toks or "symbols" in toks or "dbg" in toks:
         score -= 40
+    if gpu_aware:
+        accel = accelerator_score(name, hw)
+        if accel is None:
+            return None
+        score += accel
     return score
 
 
-def pick_asset(assets: list[Asset], os_name: str | None = None, arch: str | None = None) -> Asset | None:
-    """Best asset for the OS/CPU, or None if nothing fits."""
+def pick_asset(assets: list[Asset], os_name: str | None = None, arch: str | None = None,
+               hw: Hardware | None = None, gpu_aware: bool | None = None) -> Asset | None:
+    """Best asset for the OS/CPU (and GPU, when the release ships GPU-specific builds), or None.
+
+    ``gpu_aware`` defaults to "any asset names a GPU/CPU flavour"; then ``hw`` (None = no GPU
+    known) decides between CUDA / Vulkan / ROCm / Metal / CPU builds.
+    """
     os_name = os_name or current_os()
     arch = arch or current_arch()
+    if gpu_aware is None:
+        gpu_aware = any(has_accelerator(a.name) for a in assets)
     best: tuple[int, int, Asset] | None = None
     for a in assets:
-        s = score_asset(a.name, os_name, arch)
+        s = score_asset(a.name, os_name, arch, hw, gpu_aware)
         if s is None:
             continue
         key = (s, -len(a.name))

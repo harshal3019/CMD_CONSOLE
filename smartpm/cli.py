@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.markup import escape
 
 from smartpm import __version__
 from smartpm.audit import AuditLog, read_events
@@ -332,8 +333,11 @@ def install(
         if not STATE["json"]:
             print_safety(label, report)
             console.print(f"  plan: {plan.action} {plan.from_version or '-'} -> {plan.to_version or 'latest'}", markup=False)
+            for note in plan.notes:
+                console.print(f"  [yellow]{escape(note)}[/yellow]" if note.startswith("WARNING") else f"  gpu: {escape(note)}")
         if dry_run:
-            outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}", safety=report, skipped=True))
+            outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}",
+                                          safety=report, skipped=True, notes=plan.notes))
             continue
         if report.policy:
             blocked = True
@@ -358,6 +362,7 @@ def install(
             outcomes.append(ActionOutcome(backend.name, name, "install", False, message=exc.message, safety=report,
                                           blocked=exc.exit_code == EXIT_BLOCKED))
             continue
+        outcome.notes = plan.notes
         outcomes.append(outcome)
         if not STATE["json"]:
             print_outcome(outcome)
@@ -658,6 +663,46 @@ def duplicates_cmd(eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", 
                   "check `smartpm why <ref>` before removing one.", style="dim", markup=False)
 
 
+@app.command("hardware")
+@handle_errors
+def hardware_cmd(advice: bool = typer.Option(True, "--advice/--no-advice", help="Also say which GPU build smartpm picks for PyTorch, TensorFlow and Ollama.")) -> None:
+    """Show this machine's GPUs, driver, CUDA/ROCm/Vulkan support, and which builds smartpm will pick."""
+    from smartpm import accel, hardware
+
+    engine = engine_factory()
+    pypi = engine.registry.get("pypi")
+    hw = pypi._hardware()
+    picks: dict[str, dict] = {}
+    if advice:
+        if pypi.available():
+            for pkg in ("torch", "tensorflow"):
+                choice = pypi.gpu_choice(pkg)
+                if choice:
+                    picks[f"pypi:{pkg}"] = {"build": choice.variant or "default", "args": choice.args, "notes": choice.notes, "warning": choice.warning}
+        oll = accel.ollama_notes(hw)
+        picks["ollama"] = {"build": "default", "args": [], "notes": oll.notes, "warning": oll.warning}
+    if STATE["json"]:
+        emit_json({**hardware.summary(hw), "advice": picks})
+        return
+    console.print(f"OS: {hw.os} {hw.arch}" + ("  (Apple Silicon)" if hw.apple_silicon else ""), markup=False)
+    if hw.gpus:
+        table = make_table("GPU", "Vendor", "Driver", "Memory", "Compute")
+        for g in hw.gpus:
+            table.add_row(g.name, g.vendor, g.driver or "unknown", f"{g.memory_mb} MB" if g.memory_mb else "unknown",
+                          g.compute_capability or "-")
+        console.print(table)
+    else:
+        console.print("GPU: none found", markup=False)
+    unknown = "unknown / not installed"
+    for label, value in (("CUDA (driver supports)", hw.cuda_driver), ("CUDA toolkit (nvcc)", hw.cuda_toolkit), ("ROCm", hw.rocm)):
+        console.print(f"{label}: {value or unknown}", markup=False)
+    console.print(f"Vulkan: {'yes' if hw.vulkan else 'no' if hw.vulkan is False else 'unknown'}", markup=False)
+    for ref, pick in picks.items():
+        console.print(f"\n{ref}: build {pick['build']}", markup=False, style="bold")
+        for note in pick["notes"]:
+            console.print(f"  {note}", markup=False, style="yellow" if pick["warning"] else None)
+
+
 COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")
 
 
@@ -777,6 +822,60 @@ def _read_setup(file: str) -> Any:
     from pathlib import Path
 
     return fileformat.load(Path(file))
+
+
+@app.command("setup")
+@handle_errors
+def setup_cmd(
+    path: str = typer.Argument(".", help="Project directory (default: the current one)."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan only."),
+) -> None:
+    """Get a cloned repo ready: the right Python/Node versions, then its dependencies (idempotent)."""
+    from pathlib import Path
+
+    from smartpm import project
+
+    root = Path(path)
+    if not root.is_dir():
+        raise SmartpmError(f"{path} is not a directory.", "Run `smartpm setup` inside the project, or pass its folder.")
+    engine = engine_factory()
+    ps = project.ProjectSetup(root, engine)
+    plan = ps.plan()
+    if not STATE["json"]:
+        console.print(f"Project: {plan.path}", markup=False)
+        if plan.steps:
+            table = make_table("Step", "What", "Command", "Status")
+            for st in plan.steps:
+                cmd = " ".join(st.command) if st.command else f"smartpm install {st.ref}"
+                table.add_row(st.kind, st.title + (f"\n({st.source})" if st.source else ""), cmd, st.status + (f": {st.reason}" if st.reason else ""))
+            console.print(table)
+        for note in plan.notes:
+            console.print(f"note: {note}", markup=False, style="dim")
+    results: list = []
+    todo = plan.todo
+    if dry_run or not todo:
+        if not STATE["json"]:
+            console.print("Dry run: nothing changed." if dry_run else "Nothing to do: the project is already set up.", markup=False)
+    elif confirm(f"Run {len(todo)} step(s)?"):
+        progress = None if STATE["json"] else (lambda st: console.print(f"-> {st.title}", markup=False))
+        results = ps.run(plan, progress)
+        if not STATE["json"]:
+            for r in results:
+                if not r.skipped:
+                    console.print(f"[green]ok[/green]    {r.id}" if r.ok else f"[red]fail[/red]  {r.id}  {escape(r.message)}")
+    else:
+        raise typer.Exit(EXIT_FAILED)
+    if STATE["json"]:
+        emit_json({"project": str(plan.path), "detected": plan.detected, "notes": plan.notes,
+                   "steps": [dataclasses.asdict(st) for st in plan.steps], "results": results, "dry_run": dry_run})
+    ran = [r for r in results if not r.skipped]
+    bad = [st for st in plan.steps if st.status in ("blocked", "missing-tool")]
+    failed = [r for r in ran if not r.ok]
+    if not failed and not bad:
+        raise typer.Exit(0)
+    if ran and len(failed) < len(ran):
+        raise typer.Exit(EXIT_PARTIAL)
+    raise typer.Exit(EXIT_BLOCKED if bad and all(st.status == "blocked" for st in bad) and not failed else EXIT_FAILED)
 
 
 @app.command()

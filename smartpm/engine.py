@@ -35,6 +35,8 @@ class ActionOutcome:
     hint: str | None = None
     #: Refused by policy or the safety check (exit code 2 when nothing else failed).
     blocked: bool = False
+    #: Hardware notes from the plan (GPU build chosen, warnings).
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -86,6 +88,11 @@ class Engine:
             self.audit.write(op, backend_name, name, before, after, status, detail, scope=scope, history_id=hid,
                              policy=self.policy.source)
         return hid
+
+    def record(self, op: str, ecosystem: str, name: str, before: str | None, after: str | None, ok: bool,
+               detail: str | None = None, scope: str = "global") -> int:
+        """Record an action smartpm ran outside a backend (e.g. ``setup`` running ``npm ci``)."""
+        return self._history(op, ecosystem, name, before, after, "ok" if ok else "failed", detail, scope=scope)
 
     def _policy_block(self, op: str, backend: Backend, name: str, reasons: list[str], before: str | None = None) -> None:
         """Record and raise a policy refusal (exit 2; --force does not apply)."""

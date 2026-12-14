@@ -19,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**All six phases complete** (latest: Phase 6, polish: completion, self-update, packaging). 19 backends:
+**Phases 1-6 complete; Phase 7 (differentiators) in progress**: batch A (`setup`, hardware-aware installs) done. 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -40,6 +40,7 @@ so it can be undone.
 | Setup files / policy / audit | live (2026-12-14): `apply` of a url + PyPI + pinned-package file installed everything (ripgrep SHA256-verified), the re-run changed nothing, a denied package and a policy version violation were blocked with exit 2 (also with `--force`), and every step landed in the audit log |
 | Smart layer | live (2026-12-14): `why` on PyPI (idna: NOT SAFE, needed by requests; requests: SAFE) and winget (UNKNOWN), `recommend --explain-score`, `duplicates`; all 159 catalog/equivalents ids confirmed by `tools/verify_data.py`. The Claude path is tested with recorded API replies only (no API key on the test machine) |
 | Packaging | live (2026-12-14): wheel + sdist build and pass `twine check --strict`; the wheel installs in a clean venv and runs; the PyInstaller `smartpm.exe` (18 MB, no Python needed) runs doctor/recommend/check/completion; the generated winget manifest passes `winget validate`; PowerShell tab completion works (`TabExpansion2`). Not yet published |
+| `setup` / hardware | live (2026-12-14), isolated sandbox: `setup` on a repo with `.nvmrc`, `package.json`, `requirements.txt` and a Dockerfile installed uv and fnm (from GitHub releases), Python 3.12 and Node 20, ran `npm install` under Node 20 and filled `.venv`; the second run did nothing. `smartpm hardware` read the AMD Radeon iGPU; `install gh:ggml-org/llama.cpp` picked the Vulkan build for it and `llama-cli --version` ran; `install pip:torch --dry-run` chose the CPU build with a warning. NVIDIA/CUDA, ROCm and Apple paths are tested with recorded outputs only |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
 | apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
 
@@ -133,6 +134,8 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm export [file] [-e eco] [--no-versions]` | Write this machine as a setup file (stdout without a file) |
 | `smartpm policy show` | The policy in force and where it came from |
 | `smartpm audit [--limit N]` | The latest audit-log events |
+| `smartpm setup [dir] [--dry-run]` | Get a cloned repo ready: right Python/Node versions, then its dependencies (idempotent) |
+| `smartpm hardware [--no-advice]` | GPUs, driver, CUDA/ROCm/Vulkan, and which GPU build smartpm will pick for PyTorch, TensorFlow and Ollama |
 
 `--project` / `-p` on `install`, `uninstall`, `upgrade`, `info`, `check`, `list` and `outdated`
 acts on the project in the current directory (Composer's `composer.json`, the dotnet tool
@@ -249,6 +252,48 @@ what happened (0 / 1 / 2 / 3). A pin is skipped when its package failed to insta
 
 `smartpm export machine.yaml` writes the current machine (all ecosystems, or `-e eco`) under its OS
 section, with versions and pins, so `apply` on the same machine is a no-op.
+
+## Project setup (`smartpm setup`)
+
+Run `smartpm setup` in a freshly cloned repository (or `smartpm setup path/to/repo`). smartpm reads
+the project's own files, shows a plan, and after confirmation runs it:
+
+| Found | What setup does |
+|---|---|
+| `.nvmrc`, `.node-version`, `.tool-versions`, `package.json` `engines.node`, `FROM node:<v>` | installs that Node.js with **fnm** and runs the project's installer under it |
+| `.python-version`, `.tool-versions`, `pyproject.toml` `requires-python`, `runtime.txt`, `FROM python:<v>` | installs that Python with **uv** (`uv python install`) |
+| `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` / `bun.lock` (+ `packageManager`) | `npm ci`, `pnpm install --frozen-lockfile`, `yarn install`, `bun install` (the exact pnpm/yarn version from `packageManager`) |
+| `uv.lock` / `poetry.lock` / `Pipfile` / `pyproject.toml` / `requirements.txt` | `uv sync --frozen`, `poetry install`, `pipenv sync`, or a `.venv` plus `uv pip install -e .` / `-r requirements.txt` |
+| `composer.json`, `Cargo.toml`, `go.mod`, `Gemfile` | `composer install`, `cargo fetch`, `go mod download`, `bundle install` |
+| `apt-get install` lines in a Dockerfile | listed as a note (not installed on your machine) |
+
+The first matching source wins, in the order shown (version files before `engines`/`requires-python`
+before the Dockerfile). uv and fnm are installed through smartpm from their GitHub releases
+(`gh:astral-sh/uv`, `gh:Schniz/fnm`: SHA256-verified, no admin) when missing.
+
+It is idempotent: runtimes count as done when uv/fnm already have them, and dependency steps when
+their marker folder (`node_modules`, `.venv`, `vendor`) exists and the lockfile has not changed since
+the last successful run (a hash per project, kept in the smartpm data folder). A changed lockfile
+re-runs only that step. Policy applies: a denied ecosystem shows as `blocked` (exit 2), a missing
+tool (composer, cargo, go, bundle) as `missing-tool` with the command that installs it. Each command
+that runs is recorded in history and the audit log. `--json` prints what was detected, every step
+with its status, and the results.
+
+## Hardware-aware installs
+
+`smartpm hardware` shows what the machine can accelerate with: GPUs (nvidia-smi, Win32_VideoController,
+lspci or system_profiler), the CUDA version the NVIDIA driver supports, the CUDA toolkit (`nvcc`),
+ROCm and Vulkan. Anything that cannot be read is shown as unknown, never guessed.
+
+| Package | What smartpm does with that |
+|---|---|
+| `pip:torch`, `torchvision`, `torchaudio` | picks the wheel index from download.pytorch.org: the newest CUDA build the driver can run (`cu126`, `cu130`, ...), ROCm on Linux with ROCm, otherwise CPU; checked against the target Python's version and platform. A driver too old for every CUDA build gives a warning and the CPU build. macOS uses the normal PyPI build (MPS on Apple Silicon) |
+| `pip:tensorflow` | Linux + NVIDIA: installs `tensorflow[and-cuda]`; native Windows: warns that TensorFlow has no GPU support there since 2.11 (use WSL2); Apple Silicon: points to `tensorflow-metal` |
+| GitHub releases with GPU builds (`gh:ggml-org/llama.cpp`, ...) | chooses CUDA (highest version the driver supports, plus the matching `cudart` archive), ROCm, SYCL/OpenVINO, Vulkan, Metal or CPU from the asset names. If the release marked "latest" has nothing for this machine, the newest release that does is used (a prerelease only when no stable one fits, and the result says so) |
+| Ollama (`winget:Ollama.Ollama`, `brew:ollama`, ...) | notes which GPU it will use, or warns that it will run on the CPU (old NVIDIA cards, small integrated Radeon GPUs) |
+
+The notes and warnings appear in the `install` plan and in `--json` output (`notes`). The PyTorch
+index list is cached for a day.
 
 ## Policy
 
@@ -429,3 +474,4 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
 5. ~~**Smart layer**~~ (done; open items: live Claude run with a real key, `why` for winget/conda/PowerShell Gallery, recursive dependents).
 6. ~~**Polish**~~ (done; open items: first tagged release, PyPI publisher setup and winget submission by the maintainer, arm64 exe, code-signing the exe).
+7. **Differentiators**: A ~~`setup`, hardware-aware installs~~ (done; open items: live NVIDIA/ROCm runs, Intel XPU builds opt-in); B supply-chain safety (cooldown, npm install scripts, license policy, SBOM) and `upgrade --explain`; C offline bundles, `clean`, `serve`.

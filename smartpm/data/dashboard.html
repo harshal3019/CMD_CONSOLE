@@ -284,7 +284,11 @@ async function loadOverview() {
     const card = el("div", { class: "mgr" + (b.supported ? "" : " na") },
       el("div", { class: "top" }, el("span", { class: "name", text: b.display || b.ecosystem }), el("span", { class: "spacer" }), status),
       b.available ? el("div", { class: "ver", text: b.version || "version unknown" }) : null);
-    if (b.hint && b.supported) {
+    if (b.smartpm_fix) {
+      const refs = b.smartpm_fix.replace(/^smartpm install /, "").split(" ");
+      card.append(el("div", { class: "hint" }, "smartpm can add it: ", el("code", { text: refs.join(" ") })),
+        el("div", {}, el("button", { class: "btn small primary", text: "Install", onclick: () => plan({ action: "install", refs }) })));
+    } else if (b.hint && b.supported) {
       const hint = el("div", { class: "hint" }, b.available ? "" : "Install it: ", el("code", { text: b.hint }));
       const copy = el("button", { class: "btn small", text: "Copy", onclick: () => navigator.clipboard.writeText(b.hint).then(() => toast("Copied: " + b.hint)) });
       card.append(hint, el("div", {}, copy));
@@ -488,7 +492,9 @@ function itemView(i, result) {
       i.verdict ? badge("safety " + i.verdict, i.verdict === "ALLOW" ? "ok" : i.verdict === "BLOCK" ? "bad" : "warn") : null,
       result ? badge(result.ok ? "done" : "failed", result.ok ? "ok" : "bad") : null),
     lines.length ? el("ul", {}, lines) : null,
-    result && !result.ok ? el("ul", {}, el("li", { class: "bad", text: result.message || "failed" }), result.hint ? el("li", { class: "muted", text: "Fix: " + result.hint }) : null) : null);
+    result && !result.ok ? el("ul", {}, el("li", { class: "bad", text: result.message || "failed" }), result.hint ? el("li", { class: "muted", text: "Fix: " + result.hint }) : null) : null,
+    i.needs && !result ? el("div", { style: "margin-top:8px" }, el("button", { class: "btn small primary", text: "Install " + i.needs.needs + " first",
+      onclick: () => plan({ action: "install", refs: i.needs.refs }) })) : null);
 }
 const TITLES = { install: "Install", upgrade: "Update", uninstall: "Uninstall", rollback: "Undo a change" };
 async function plan(req) {
@@ -533,6 +539,7 @@ $("dlg-ok").addEventListener("click", async () => {
 });
 async function afterChange(p) {
   loadHistory();
+  loadOverview().catch(() => {});
   const ecos = new Set(p.items.map((i) => i.ref.split(":")[0]));
   const refresh = async (path, store, kind) => {
     if (!S.loaded[kind]) return;

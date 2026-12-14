@@ -257,7 +257,8 @@ def doctor(
         elif r["available"]:
             table.add_row(r["ecosystem"], "[green]ok[/green]", r["version"] or "unknown")
         else:
-            table.add_row(r["ecosystem"], "[yellow]missing[/yellow]", r["hint"] or "")
+            fix = r["smartpm_fix"] or r["hint"] or ""
+            table.add_row(r["ecosystem"], "[yellow]missing[/yellow]", escape(fix))
     console.print(table)
 
 
@@ -329,6 +330,68 @@ def check(ref: str, project: bool = PROJECT_OPT) -> None:
         raise typer.Exit(EXIT_BLOCKED)
 
 
+def bootstrap_missing(engine: Engine, refs: list, dry_run: bool, force: bool, outcomes: list[ActionOutcome]) -> dict[str, str]:
+    """Offer to install a missing package manager (Node.js for npm:, Python for pip:, ...) first.
+
+    Returns {ecosystem: reason} for ecosystems whose packages must be skipped in this run
+    (dry-run, declined, the runtime install failed, or it needs a new terminal).
+    """
+    from smartpm import bootstrap
+
+    skip: dict[str, str] = {}
+    seen: set[str] = set()
+    for ref in refs:
+        if not ref.ecosystem:
+            continue
+        try:
+            eco = canonical_ecosystem(ref.ecosystem)
+        except SmartpmError:
+            continue
+        if eco in seen:
+            continue
+        seen.add(eco)
+        boot = bootstrap.plan_for(engine, eco)
+        if boot is None or not boot.automatic:
+            continue  # works already, or no automatic way: the normal error explains the fix
+        what = " ".join(boot.refs)
+        if not STATE["json"]:
+            console.print(f"[yellow]{escape(boot.problem)}[/yellow] {eco} packages need {escape(boot.needs)}.")
+            console.print(f"  smartpm can install it first: {escape(what)}", markup=False)
+        if dry_run:
+            for r in boot.refs:
+                outcomes.append(ActionOutcome(r.split(":", 1)[0], r.split(":", 1)[1], "install", True,
+                                              message=f"dry-run: would install first ({boot.needs}, needed for {eco})", skipped=True))
+            skip[eco] = f"dry-run: needs {boot.needs} first ({what}); the plan for this package appears once it is installed."
+            if not STATE["json"]:
+                console.print(f"  dry-run: would install {what} first, then your {eco} packages. Nothing was changed.", markup=False)
+            continue
+        if not confirm(f"Install {boot.needs} first ({what})?"):
+            skip[eco] = f"{boot.needs} is needed for {eco} packages. Install it: smartpm install {what}"
+            continue
+        ok = True
+        for r in boot.refs:
+            try:
+                outcome = engine.install(parse_ref(r), force=force)
+            except SmartpmError as exc:
+                outcome = ActionOutcome(r.split(":", 1)[0], r.split(":", 1)[1], "install", False, message=exc.message,
+                                        blocked=exc.exit_code == EXIT_BLOCKED)
+            outcomes.append(outcome)
+            if not STATE["json"]:
+                print_outcome(outcome)
+            ok = ok and outcome.ok
+        if not ok:
+            skip[eco] = f"{boot.needs} could not be installed, so {eco} packages were skipped."
+            continue
+        bootstrap.refresh_path()
+        if engine.registry.get(eco).unavailable_reason() is not None:
+            step = bootstrap.follow_up(eco)
+            skip[eco] = (f"{boot.needs} is installed; open a new terminal and run the same command again."
+                         + (f" {step}" if step else ""))
+        elif not STATE["json"]:
+            console.print(f"{boot.needs} is ready; continuing.", markup=False)
+    return skip
+
+
 @app.command()
 @handle_errors
 def install(
@@ -343,8 +406,16 @@ def install(
     engine = supply_options(engine_factory(), cooldown, allow_scripts)
     outcomes: list[ActionOutcome] = []
     blocked = False
+    wait_for = bootstrap_missing(engine, [ref_of(raw, project) for raw in refs], dry_run, force, outcomes)
     for raw in refs:
         ref = ref_of(raw, project)
+        if ref.ecosystem and canonical_ecosystem(ref.ecosystem) in wait_for:
+            reason = wait_for[canonical_ecosystem(ref.ecosystem)]
+            outcomes.append(ActionOutcome(canonical_ecosystem(ref.ecosystem), ref.name, "install", dry_run,
+                                          message=reason, skipped=dry_run))
+            if not STATE["json"] and not dry_run:
+                err_console.print(f"[yellow]Skipped {escape(raw)}:[/yellow] {escape(reason)}")
+            continue
         backend, name, report = engine.check(ref)
         plan = backend.plan(name, ref.version)
         chosen = ref.version

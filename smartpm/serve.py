@@ -209,7 +209,23 @@ class Api:
             return {"ref": f"{backend.name}:{name}", "will": will, "from": current, "to": target,
                     "reasons": ["pinned"] if pinned else []}
         except SmartpmError as exc:
-            return {"ref": raw, "will": "refused", "reasons": [exc.message], "hint": exc.hint}
+            item = {"ref": raw, "will": "refused", "reasons": [exc.message], "hint": exc.hint}
+            boot = self._bootstrap(engine, raw)
+            if boot is not None and boot.automatic:
+                item["needs"] = boot.as_dict()
+                item["hint"] = f"Install {boot.needs} first: {' '.join(boot.refs)}"
+            return item
+
+    @staticmethod
+    def _bootstrap(engine: Engine, raw: str):
+        from smartpm import bootstrap
+        from smartpm.spec import canonical_ecosystem
+
+        try:
+            ref = parse_ref(raw)
+            return bootstrap.plan_for(engine, canonical_ecosystem(ref.ecosystem)) if ref.ecosystem else None
+        except SmartpmError:
+            return None
 
     def confirm(self, body: dict[str, Any]) -> dict[str, Any]:
         plan_id = _str(body, "plan_id")
@@ -226,6 +242,10 @@ class Api:
                 except SmartpmError as exc:
                     results.append({"op": "rollback", "ok": False, "message": exc.message, "hint": exc.hint,
                                     "blocked": exc.exit_code == 2})
+            if pending.action == "install":
+                from smartpm import bootstrap
+
+                bootstrap.refresh_path()  # a runtime installed earlier in this session (Node.js...) becomes visible
             for raw in ([] if pending.action == "rollback" else pending.refs):
                 ref = parse_ref(raw)
                 try:

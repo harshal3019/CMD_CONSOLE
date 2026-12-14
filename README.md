@@ -504,6 +504,36 @@ installed (the requested or latest version), so old advisories do not taint the 
 
 BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`).
 
+## Missing package managers are installed first
+
+`npm:` packages need Node.js, `pip:` needs Python, `cargo:` needs Rust. If one is missing,
+`smartpm install` says so and offers to install it first, through a manager that is already here,
+then continues with your packages in the same run:
+
+```text
+> smartpm install npm:typescript
+npm (global) ('npm') is not installed. npm packages need Node.js.
+  smartpm can install it first: winget:OpenJS.NodeJS.LTS
+Install Node.js first (winget:OpenJS.NodeJS.LTS)? [y/N]: y
+```
+
+| Needed for | Windows (winget) | macOS (Homebrew) | Linux (apt / pacman) |
+|---|---|---|---|
+| `npm:` | `OpenJS.NodeJS.LTS` | `node` | `nodejs npm` / `nodejs npm` |
+| `pip:` | `Python.Python.3.13` | `python@3.13` | `python3-pip` / `python-pip` |
+| `cargo:` | `Rustlang.Rustup` | `rustup` | `cargo` / `rust` |
+| `go:` | `GoLang.Go` | `go` | `golang-go` / `go` |
+| `gem:` | `RubyInstallerTeam.RubyWithDevKit.3.3` | `ruby` | `ruby-full` / `ruby` |
+| `dotnet:` | `Microsoft.DotNet.SDK.8` | - | - |
+| `conda:` | `CondaForge.Miniforge3` | - | - |
+
+The runtime install is a normal smartpm install (safety check, policy, history, `rollback`).
+`--dry-run` only shows the step; `--yes` accepts it; without a terminal and without `--yes` nothing
+is installed. If the runtime's installer only updates PATH for new terminals, smartpm says to open
+one and run the command again. Every id was checked against its registry (dnf is not covered:
+Fedora has no single Node.js package name). For a project's own Node/Python versions, use
+`smartpm setup` instead.
+
 ## Readiness: will it install here?
 
 After the safety check and policy, every `install` (and `--dry-run`) checks this machine:

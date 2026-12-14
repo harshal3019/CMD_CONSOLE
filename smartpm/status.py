@@ -22,6 +22,8 @@ def environment() -> dict[str, Any]:
 
 def backend_rows(engine: Engine) -> list[dict[str, Any]]:
     """One row per package manager: supported here, available, version, how to install it."""
+    from smartpm import bootstrap
+
     rows = []
     for b in engine.registry.all():
         supported = b.supported_platform()
@@ -35,5 +37,11 @@ def backend_rows(engine: Engine) -> list[dict[str, Any]]:
             "supported": supported, "available": avail, "on_path": (not stale_path) if avail else None,
             "version": b.tool_version() if avail else None,
             "hint": hint,
+            # One command that installs what this manager needs (Node.js for npm...), when smartpm can.
+            "smartpm_fix": None,
         })
+        if supported and not avail:
+            boot = bootstrap.plan_for(engine, b.name)
+            if boot is not None and boot.automatic:
+                rows[-1]["smartpm_fix"] = "smartpm install " + " ".join(boot.refs)
     return rows

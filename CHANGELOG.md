@@ -2,6 +2,18 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Missing package managers are installed first, on request: `smartpm install npm:typescript` on a
+  machine without Node.js offers to install Node.js (Windows: winget `OpenJS.NodeJS.LTS`; macOS:
+  Homebrew; Linux: apt or pacman), then installs the npm package in the same run. The same for
+  Python (`pip:`), Rust (`cargo:`), Go, Ruby (`gem:`), the .NET SDK and conda. The runtime goes
+  through the usual safety check, history and rollback; `--dry-run` only shows the step.
+- `smartpm doctor` and the dashboard show that one command for every missing manager; the
+  dashboard has an Install button for it, and plans for packages of a missing manager offer
+  "Install Node.js first".
+
 ## 0.1.2 - 2026-12-14
 
 ### Added

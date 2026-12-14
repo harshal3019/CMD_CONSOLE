@@ -188,6 +188,12 @@ The README has the full list of prefixes and their short forms.
 smartpm install git npm:typescript pip:requests@2.31.0
 ```
 
+**No Node.js (or Python, Rust, Go...)?** You don't have to install it yourself. When an `npm:`
+package needs Node.js and it isn't there, smartpm asks "Install Node.js first?". Say `y` and it
+installs Node.js, then your package. `smartpm doctor` shows the same one command for every missing
+manager (for example `smartpm install winget:OpenJS.NodeJS.LTS`). If smartpm then says "open a new
+terminal", do that and run the same command again.
+
 smartpm then:
 1. checks each package (safety check, your policy, and whether it fits this machine: Python/Node
    version, OS build, disk space, admin rights),

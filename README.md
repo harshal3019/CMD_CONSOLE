@@ -19,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**All seven phases complete, released as 0.1.0 on [PyPI](https://pypi.org/project/smartpm/)** (latest: Phase 7, differentiators: `setup`, hardware-aware installs, supply-chain safety, SBOM, `upgrade --explain`, offline bundles, `clean`, `serve`). 19 backends:
+**All seven phases complete, released on [PyPI](https://pypi.org/project/smartpm/)** (latest: Phase 7, differentiators: `setup`, hardware-aware installs, supply-chain safety, SBOM, `upgrade --explain`, offline bundles, `clean`, `serve`). 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -588,19 +588,19 @@ Attach those files to a bug report; they become test fixtures.
 
 ## Releasing (maintainers)
 
-**Checklist for the first release (v0.1.0):**
+**Release checklist** (example: v0.1.1; the PyPI and GitHub setup lines were one-time and are done):
 
 - [ ] pypi.org: *Your projects -> Publishing -> Add a pending publisher* (values in step 3).
 - [ ] GitHub *Settings -> Environments*: create `pypi` (optionally require your approval).
 - [ ] GitHub *Settings -> General -> Default branch*: `main`.
 - [ ] CI is green on `main` (Actions tab).
 - [ ] `CHANGELOG.md` has a section for the version.
-- [ ] `git tag v0.1.0 && git push origin v0.1.0`, then watch the *Release* workflow.
+- [ ] `git tag v0.1.1 && git push origin v0.1.1`, then watch the *Release* workflow.
 - [ ] Submit the winget manifests (step 4); check `pipx install smartpm` on a clean machine.
 
 1. Bump `__version__` in `smartpm/__init__.py` (the only place the version lives), add a
    `CHANGELOG.md` section, commit.
-2. `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` then runs the tests,
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` then runs the tests,
    builds the sdist/wheel and `smartpm-<version>-windows-x64.exe`, creates the GitHub release (exe,
    `SHA256SUMS.txt`, winget manifests) and publishes to PyPI.
 3. **One-time PyPI setup** (before the first tag): on pypi.org, *Your projects -> Publishing -> Add a

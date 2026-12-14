@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.1 - 2026-12-14
 
 ### Added
 - `smartpm doctor` warns when the `smartpm` command itself is not on PATH (common after

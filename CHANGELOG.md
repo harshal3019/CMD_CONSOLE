@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.2 - 2026-12-14
 
 ### Added
 - `smartpm dashboard`: a browser dashboard on 127.0.0.1 with Overview (package managers, counts,

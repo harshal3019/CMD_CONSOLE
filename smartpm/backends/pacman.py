@@ -101,6 +101,16 @@ def parse_version(text: str) -> str | None:
     return m.group(1) if m else None
 
 
+def parse_required_by(text: str) -> list[str] | None:
+    """The "Required By" field of ``pacman -Qi`` ("None" = nothing)."""
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "Required By":
+            names = value.split()
+            return [] if names == ["None"] else names
+    return None
+
+
 class PacmanBackend(Backend):
     """pacman (Arch Linux family)."""
 
@@ -133,6 +143,10 @@ class PacmanBackend(Backend):
             if pkg.name == name:
                 return pkg.version
         return None
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self.run(["-Qi", name], timeout=60)
+        return parse_required_by(res.stdout) if res.ok else None
 
     def outdated(self) -> list[OutdatedPackage]:
         # Exit 1 simply means "nothing to upgrade".

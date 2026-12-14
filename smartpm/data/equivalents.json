@@ -1,0 +1,360 @@
+{
+ "_comment": "The same software under different package managers, for duplicate detection (smartpm duplicates, smartpm why). Every id is checked with tools/verify_data.py; never add one without running it.",
+ "software": {
+  "git": {
+   "winget": [
+    "Git.Git"
+   ],
+   "scoop": [
+    "git"
+   ],
+   "chocolatey": [
+    "git",
+    "git.install"
+   ],
+   "brew": [
+    "git"
+   ],
+   "apt": [
+    "git"
+   ],
+   "dnf": [
+    "git"
+   ],
+   "pacman": [
+    "git"
+   ]
+  },
+  "nodejs": {
+   "winget": [
+    "OpenJS.NodeJS",
+    "OpenJS.NodeJS.LTS",
+    "OpenJS.NodeJS.22"
+   ],
+   "scoop": [
+    "nodejs",
+    "nodejs-lts"
+   ],
+   "chocolatey": [
+    "nodejs",
+    "nodejs-lts",
+    "nodejs.install"
+   ],
+   "brew": [
+    "node"
+   ],
+   "apt": [
+    "nodejs"
+   ],
+   "dnf": [
+    "nodejs"
+   ],
+   "pacman": [
+    "nodejs",
+    "nodejs-lts-jod"
+   ]
+  },
+  "python": {
+   "winget": [
+    "Python.Python.3.12",
+    "Python.Python.3.13"
+   ],
+   "scoop": [
+    "python"
+   ],
+   "chocolatey": [
+    "python",
+    "python3"
+   ],
+   "brew": [
+    "python@3.12",
+    "python@3.13"
+   ],
+   "apt": [
+    "python3"
+   ],
+   "dnf": [
+    "python3"
+   ],
+   "pacman": [
+    "python"
+   ]
+  },
+  "ripgrep": {
+   "winget": [
+    "BurntSushi.ripgrep.MSVC",
+    "BurntSushi.ripgrep.GNU"
+   ],
+   "scoop": [
+    "ripgrep"
+   ],
+   "chocolatey": [
+    "ripgrep"
+   ],
+   "cargo": [
+    "ripgrep"
+   ],
+   "github": [
+    "BurntSushi/ripgrep"
+   ],
+   "brew": [
+    "ripgrep"
+   ],
+   "apt": [
+    "ripgrep"
+   ],
+   "dnf": [
+    "ripgrep"
+   ],
+   "pacman": [
+    "ripgrep"
+   ]
+  },
+  "fd": {
+   "winget": [
+    "sharkdp.fd"
+   ],
+   "scoop": [
+    "fd"
+   ],
+   "chocolatey": [
+    "fd"
+   ],
+   "cargo": [
+    "fd-find"
+   ],
+   "github": [
+    "sharkdp/fd"
+   ],
+   "brew": [
+    "fd"
+   ],
+   "apt": [
+    "fd-find"
+   ],
+   "dnf": [
+    "fd-find"
+   ],
+   "pacman": [
+    "fd"
+   ]
+  },
+  "bat": {
+   "winget": [
+    "sharkdp.bat"
+   ],
+   "scoop": [
+    "bat"
+   ],
+   "chocolatey": [
+    "bat"
+   ],
+   "cargo": [
+    "bat"
+   ],
+   "github": [
+    "sharkdp/bat"
+   ],
+   "brew": [
+    "bat"
+   ],
+   "apt": [
+    "bat"
+   ],
+   "dnf": [
+    "bat"
+   ],
+   "pacman": [
+    "bat"
+   ]
+  },
+  "fzf": {
+   "winget": [
+    "junegunn.fzf"
+   ],
+   "scoop": [
+    "fzf"
+   ],
+   "chocolatey": [
+    "fzf"
+   ],
+   "github": [
+    "junegunn/fzf"
+   ],
+   "brew": [
+    "fzf"
+   ],
+   "apt": [
+    "fzf"
+   ],
+   "dnf": [
+    "fzf"
+   ],
+   "pacman": [
+    "fzf"
+   ]
+  },
+  "jq": {
+   "winget": [
+    "jqlang.jq"
+   ],
+   "scoop": [
+    "jq"
+   ],
+   "chocolatey": [
+    "jq"
+   ],
+   "github": [
+    "jqlang/jq"
+   ],
+   "brew": [
+    "jq"
+   ],
+   "apt": [
+    "jq"
+   ],
+   "dnf": [
+    "jq"
+   ],
+   "pacman": [
+    "jq"
+   ]
+  },
+  "github-cli": {
+   "winget": [
+    "GitHub.cli"
+   ],
+   "scoop": [
+    "gh"
+   ],
+   "chocolatey": [
+    "gh"
+   ],
+   "github": [
+    "cli/cli"
+   ],
+   "brew": [
+    "gh"
+   ],
+   "apt": [
+    "gh"
+   ],
+   "dnf": [
+    "gh"
+   ],
+   "pacman": [
+    "github-cli"
+   ]
+  },
+  "7-zip": {
+   "winget": [
+    "7zip.7zip"
+   ],
+   "scoop": [
+    "7zip"
+   ],
+   "chocolatey": [
+    "7zip",
+    "7zip.install"
+   ],
+   "brew": [
+    "sevenzip"
+   ],
+   "apt": [
+    "7zip"
+   ],
+   "pacman": [
+    "7zip"
+   ]
+  },
+  "vscode": {
+   "winget": [
+    "Microsoft.VisualStudioCode"
+   ],
+   "scoop": [
+    "vscode"
+   ],
+   "chocolatey": [
+    "vscode",
+    "vscode.install"
+   ],
+   "brew": [
+    "visual-studio-code"
+   ]
+  },
+  "powershell": {
+   "winget": [
+    "Microsoft.PowerShell"
+   ],
+   "scoop": [
+    "pwsh"
+   ],
+   "chocolatey": [
+    "powershell-core"
+   ],
+   "brew": [
+    "powershell"
+   ],
+   "github": [
+    "PowerShell/PowerShell"
+   ]
+  },
+  "httpie": {
+   "pypi": [
+    "httpie"
+   ],
+   "brew": [
+    "httpie"
+   ],
+   "apt": [
+    "httpie"
+   ],
+   "dnf": [
+    "httpie"
+   ],
+   "pacman": [
+    "httpie"
+   ],
+   "chocolatey": [
+    "httpie"
+   ]
+  },
+  "ruff": {
+   "pypi": [
+    "ruff"
+   ],
+   "brew": [
+    "ruff"
+   ],
+   "scoop": [
+    "ruff"
+   ],
+   "pacman": [
+    "ruff"
+   ],
+   "github": [
+    "astral-sh/ruff"
+   ]
+  },
+  "uv": {
+   "pypi": [
+    "uv"
+   ],
+   "winget": [
+    "astral-sh.uv"
+   ],
+   "scoop": [
+    "uv"
+   ],
+   "brew": [
+    "uv"
+   ],
+   "pacman": [
+    "uv"
+   ],
+   "github": [
+    "astral-sh/uv"
+   ]
+  }
+ }
+}

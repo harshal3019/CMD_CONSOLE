@@ -89,6 +89,27 @@ def facts_from_doc(doc: dict, downloads: int | None) -> PackageFacts:
     )
 
 
+def parse_ls_parents(text: str, name: str) -> list[str] | None:
+    """Packages in an ``npm ls --all --json`` tree that directly depend on ``name``."""
+    try:
+        tree = json.loads(text or "")
+    except ValueError:
+        return None
+    if not isinstance(tree, dict):
+        return None
+    found: set[str] = set()
+
+    def walk(deps: dict, parent: str | None) -> None:
+        for dep_name, node in (deps or {}).items():
+            if dep_name == name and parent:
+                found.add(parent)
+            if isinstance(node, dict):
+                walk(node.get("dependencies") or {}, dep_name)
+
+    walk(tree.get("dependencies") or {}, None)
+    return sorted(found)
+
+
 class NpmBackend(Backend):
     """Global npm packages."""
 
@@ -122,6 +143,9 @@ class NpmBackend(Backend):
 
     def installed(self) -> list[InstalledPackage]:
         return parse_ls(self.run(["ls", "-g", "--json", "--depth=0"], timeout=120).stdout)
+
+    def dependents(self, name: str) -> list[str] | None:
+        return parse_ls_parents(self.run(["ls", "-g", "--all", "--json"], timeout=300).stdout, name)
 
     def outdated(self) -> list[OutdatedPackage]:
         # npm outdated exits 1 when anything is outdated; parse stdout regardless.

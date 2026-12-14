@@ -157,6 +157,21 @@ def info_from_show(name: str, show_text: str, policy_text: str) -> PackageInfo |
     )
 
 
+def parse_rdepends(text: str, name: str) -> list[str]:
+    """Names under "Reverse Depends:" (``|`` marks an alternative dependency; still a dependent)."""
+    out: list[str] = []
+    section = False
+    for line in text.splitlines():
+        if line.strip().lower() == "reverse depends:":
+            section = True
+            continue
+        if section and line.startswith((" ", "\t")):
+            pkg = line.strip().lstrip("|").split(":")[0]
+            if pkg and pkg != name and pkg not in out:
+                out.append(pkg)
+    return out
+
+
 class AptBackend(Backend):
     """apt / dpkg (Debian, Ubuntu, WSL)."""
 
@@ -195,6 +210,11 @@ class AptBackend(Backend):
             if pkg.name == name:
                 return pkg.version
         return None
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self.runner.run("apt-cache", ["rdepends", "--installed", "--no-recommends", "--no-suggests", "--no-conflicts",
+                                            "--no-breaks", "--no-replaces", "--no-enhances", name], timeout=120)
+        return parse_rdepends(res.stdout, name) if res.ok else None
 
     def outdated(self) -> list[OutdatedPackage]:
         return parse_upgradable(self.runner.run("apt", ["list", "--upgradable"], timeout=300).stdout)

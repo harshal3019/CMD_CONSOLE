@@ -116,6 +116,19 @@ def parse_nvr_lines(text: str, stop_markers: tuple[str, ...] = ()) -> list[tuple
     return rows
 
 
+NEVRA_RE = re.compile(r"^(?P<name>.+)-(?:\d+:)?[^-]+-[^-]+\.[^.]+$")
+
+
+def parse_nevra_names(text: str, name: str) -> list[str]:
+    """Package names from NEVRA lines ("git-0:2.43.0-1.fc39.x86_64")."""
+    out: list[str] = []
+    for line in text.splitlines():
+        m = NEVRA_RE.match(line.strip())
+        if m and m.group("name") != name and m.group("name") not in out:
+            out.append(m.group("name"))
+    return out
+
+
 class DnfBackend(Backend):
     """dnf / rpm (Fedora, RHEL family)."""
 
@@ -150,6 +163,10 @@ class DnfBackend(Backend):
             if pkg.name == name:
                 return pkg.version
         return None
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self.run(["repoquery", "--installed", "--whatrequires", name, "-q"], timeout=300)
+        return parse_nevra_names(res.stdout, name) if res.ok else None
 
     def outdated(self) -> list[OutdatedPackage]:
         res = self.run(["check-update", "-q"], timeout=600)

@@ -167,6 +167,9 @@ class DotnetToolBackend(Backend):
     def installed(self) -> list[InstalledPackage]:
         return parse_tool_list(self._tool("list", *self._scope_flag(), timeout=120).stdout)
 
+    def dependents(self, name: str) -> list[str] | None:
+        return []  # installed commands are standalone: nothing in this ecosystem depends on them
+
     def outdated(self) -> list[OutdatedPackage]:
         result = []
         for pkg in self.installed():

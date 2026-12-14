@@ -68,8 +68,9 @@ class FakeHttp:
         self.calls.append(url)
         return self.routes.get(url, HttpResult(None))
 
-    def post_json(self, url: str, body) -> HttpResult:
+    def post_json(self, url: str, body, headers=None) -> HttpResult:
         self.calls.append(url)
+        self.posted = getattr(self, "posted", []) + [(url, body, headers)]
         return self.routes.get(url, HttpResult(None))
 
     def get_text(self, url: str, headers=None) -> HttpResult:
@@ -158,6 +159,8 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SMARTPM_NO_PATH_UPDATE", "1")
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "SMARTPM_LLM", "SMARTPM_LLM_MODEL"):
+        monkeypatch.delenv(var, raising=False)  # never call the real Claude API from tests
     emulate = os.environ.get("SMARTPM_TEST_PLATFORM")
     if emulate:
         monkeypatch.setattr(sys, "platform", emulate)

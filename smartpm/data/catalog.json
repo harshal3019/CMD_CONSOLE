@@ -1,97 +1,966 @@
 {
-  "_comment": "Task -> verified package ids. Every id was checked against its registry (winget show, scoop info, community.chocolatey.org, pypi.org, registry.npmjs.org) on 2026-12-11. Never add an id without checking it.",
+  "_comment": "Task -> verified package ids. Every id is checked against its registry with tools/verify_data.py (last run 2026-12-14). Never add an id without running it.",
   "tasks": {
     "version control": {
-      "keywords": ["git", "vcs", "source control", "version control"],
+      "keywords": [
+        "git",
+        "vcs",
+        "source control",
+        "version control"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "Git.Git", "why": "Official Git for Windows"},
-        {"ecosystem": "scoop", "id": "git", "why": "Portable Git, no admin"},
-        {"ecosystem": "chocolatey", "id": "git", "why": "Git for Windows via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "Git.Git",
+          "why": "Official Git for Windows"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "git",
+          "why": "Portable Git, no admin"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "git",
+          "why": "Git for Windows via Chocolatey"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "git",
+          "why": "Git via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "git",
+          "why": "Git from the distribution"
+        },
+        {
+          "ecosystem": "dnf",
+          "id": "git",
+          "why": "Git from Fedora/RHEL"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "git",
+          "why": "Git from Arch"
+        }
       ]
     },
     "code editor": {
-      "keywords": ["editor", "ide", "vscode", "code editor", "text editor"],
+      "keywords": [
+        "editor",
+        "ide",
+        "vscode",
+        "code editor",
+        "text editor"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "Microsoft.VisualStudioCode", "why": "Popular extensible editor"},
-        {"ecosystem": "chocolatey", "id": "vscode", "why": "VS Code via Chocolatey"},
-        {"ecosystem": "winget", "id": "Notepad++.Notepad++", "why": "Lightweight native editor"}
+        {
+          "ecosystem": "winget",
+          "id": "Microsoft.VisualStudioCode",
+          "why": "Popular extensible editor"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "vscode",
+          "why": "VS Code via Chocolatey"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "Notepad++.Notepad++",
+          "why": "Lightweight native editor"
+        }
       ]
     },
     "javascript runtime": {
-      "keywords": ["node", "nodejs", "javascript", "js runtime", "npm"],
+      "keywords": [
+        "node",
+        "nodejs",
+        "javascript",
+        "js runtime",
+        "npm"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "OpenJS.NodeJS.LTS", "why": "Node.js LTS"},
-        {"ecosystem": "scoop", "id": "nodejs-lts", "why": "Node.js LTS, per-user"},
-        {"ecosystem": "chocolatey", "id": "nodejs-lts", "why": "Node.js LTS via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "OpenJS.NodeJS.LTS",
+          "why": "Node.js LTS"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "nodejs-lts",
+          "why": "Node.js LTS, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "nodejs-lts",
+          "why": "Node.js LTS via Chocolatey"
+        }
       ]
     },
     "python": {
-      "keywords": ["python", "python3", "interpreter"],
+      "keywords": [
+        "python",
+        "python3",
+        "interpreter"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "Python.Python.3.12", "why": "Official CPython 3.12"},
-        {"ecosystem": "scoop", "id": "python", "why": "Latest CPython, per-user"},
-        {"ecosystem": "chocolatey", "id": "python", "why": "CPython via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "Python.Python.3.12",
+          "why": "Official CPython 3.12"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "python",
+          "why": "Latest CPython, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "python",
+          "why": "CPython via Chocolatey"
+        }
       ]
     },
     "archive tool": {
-      "keywords": ["zip", "7z", "archive", "unzip", "compression"],
+      "keywords": [
+        "zip",
+        "7z",
+        "archive",
+        "unzip",
+        "compression"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "7zip.7zip", "why": "7-Zip"},
-        {"ecosystem": "scoop", "id": "7zip", "why": "7-Zip, per-user"},
-        {"ecosystem": "chocolatey", "id": "7zip", "why": "7-Zip via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "7zip.7zip",
+          "why": "7-Zip"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "7zip",
+          "why": "7-Zip, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "7zip",
+          "why": "7-Zip via Chocolatey"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "sevenzip",
+          "why": "7-Zip via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "7zip",
+          "why": "7-Zip from the distribution"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "7zip",
+          "why": "7-Zip from Arch"
+        }
       ]
     },
     "text search": {
-      "keywords": ["grep", "search text", "ripgrep", "find in files"],
+      "keywords": [
+        "grep",
+        "search text",
+        "ripgrep",
+        "find in files"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "BurntSushi.ripgrep.MSVC", "why": "ripgrep, very fast grep"},
-        {"ecosystem": "scoop", "id": "ripgrep", "why": "ripgrep, per-user"},
-        {"ecosystem": "chocolatey", "id": "ripgrep", "why": "ripgrep via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "BurntSushi.ripgrep.MSVC",
+          "why": "ripgrep, very fast grep"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "ripgrep",
+          "why": "ripgrep, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "ripgrep",
+          "why": "ripgrep via Chocolatey"
+        },
+        {
+          "ecosystem": "cargo",
+          "id": "ripgrep",
+          "why": "ripgrep built from crates.io"
+        },
+        {
+          "ecosystem": "github",
+          "id": "BurntSushi/ripgrep",
+          "why": "ripgrep release binaries, no manager needed"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "ripgrep",
+          "why": "ripgrep via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "ripgrep",
+          "why": "ripgrep from the distribution"
+        },
+        {
+          "ecosystem": "dnf",
+          "id": "ripgrep",
+          "why": "ripgrep from Fedora"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "ripgrep",
+          "why": "ripgrep from Arch"
+        }
       ]
     },
     "file finder": {
-      "keywords": ["find files", "fd", "file search"],
+      "keywords": [
+        "find files",
+        "fd",
+        "file search"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "sharkdp.fd", "why": "fd, fast find alternative"},
-        {"ecosystem": "scoop", "id": "fd", "why": "fd, per-user"},
-        {"ecosystem": "chocolatey", "id": "fd", "why": "fd via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "sharkdp.fd",
+          "why": "fd, fast find alternative"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "fd",
+          "why": "fd, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "fd",
+          "why": "fd via Chocolatey"
+        },
+        {
+          "ecosystem": "cargo",
+          "id": "fd-find",
+          "why": "fd built from crates.io"
+        },
+        {
+          "ecosystem": "github",
+          "id": "sharkdp/fd",
+          "why": "fd release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "fd",
+          "why": "fd via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "fd-find",
+          "why": "fd from the distribution (command: fdfind)"
+        },
+        {
+          "ecosystem": "dnf",
+          "id": "fd-find",
+          "why": "fd from Fedora"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "fd",
+          "why": "fd from Arch"
+        }
       ]
     },
     "containers": {
-      "keywords": ["docker", "containers", "container"],
+      "keywords": [
+        "docker",
+        "containers",
+        "container"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "Docker.DockerDesktop", "why": "Docker Desktop"},
-        {"ecosystem": "chocolatey", "id": "docker-desktop", "why": "Docker Desktop via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "Docker.DockerDesktop",
+          "why": "Docker Desktop"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "docker-desktop",
+          "why": "Docker Desktop via Chocolatey"
+        }
       ]
     },
     "terminal": {
-      "keywords": ["terminal", "shell", "console", "powershell"],
+      "keywords": [
+        "terminal",
+        "shell",
+        "console",
+        "powershell"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "Microsoft.WindowsTerminal", "why": "Windows Terminal"},
-        {"ecosystem": "winget", "id": "Microsoft.PowerShell", "why": "PowerShell 7"},
-        {"ecosystem": "scoop", "id": "pwsh", "why": "PowerShell 7, per-user"},
-        {"ecosystem": "chocolatey", "id": "powershell-core", "why": "PowerShell 7 via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "Microsoft.WindowsTerminal",
+          "why": "Windows Terminal"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "Microsoft.PowerShell",
+          "why": "PowerShell 7"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "pwsh",
+          "why": "PowerShell 7, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "powershell-core",
+          "why": "PowerShell 7 via Chocolatey"
+        }
       ]
     },
     "github cli": {
-      "keywords": ["github", "gh", "pull requests"],
+      "keywords": [
+        "github",
+        "gh",
+        "pull requests"
+      ],
       "candidates": [
-        {"ecosystem": "winget", "id": "GitHub.cli", "why": "Official GitHub CLI"},
-        {"ecosystem": "scoop", "id": "gh", "why": "GitHub CLI, per-user"},
-        {"ecosystem": "chocolatey", "id": "gh", "why": "GitHub CLI via Chocolatey"}
+        {
+          "ecosystem": "winget",
+          "id": "GitHub.cli",
+          "why": "Official GitHub CLI"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "gh",
+          "why": "GitHub CLI, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "gh",
+          "why": "GitHub CLI via Chocolatey"
+        },
+        {
+          "ecosystem": "github",
+          "id": "cli/cli",
+          "why": "GitHub CLI release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "gh",
+          "why": "GitHub CLI via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "gh",
+          "why": "GitHub CLI from the distribution"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "github-cli",
+          "why": "GitHub CLI from Arch"
+        }
       ]
     },
     "http client python": {
-      "keywords": ["http", "requests", "http client", "rest client python"],
+      "keywords": [
+        "http",
+        "requests",
+        "http client",
+        "rest client python"
+      ],
       "candidates": [
-        {"ecosystem": "pypi", "id": "httpx", "why": "Modern sync/async HTTP client"},
-        {"ecosystem": "pypi", "id": "requests", "why": "The classic HTTP library"}
+        {
+          "ecosystem": "pypi",
+          "id": "httpx",
+          "why": "Modern sync/async HTTP client"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "requests",
+          "why": "The classic HTTP library"
+        }
       ]
     },
     "typescript": {
-      "keywords": ["typescript", "tsc"],
+      "keywords": [
+        "typescript",
+        "tsc"
+      ],
       "candidates": [
-        {"ecosystem": "npm", "id": "typescript", "why": "TypeScript compiler"}
+        {
+          "ecosystem": "npm",
+          "id": "typescript",
+          "why": "TypeScript compiler"
+        }
+      ]
+    },
+    "fuzzy finder": {
+      "keywords": [
+        "fzf",
+        "fuzzy",
+        "fuzzy finder",
+        "fuzzy search"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "winget",
+          "id": "junegunn.fzf",
+          "why": "fzf, interactive fuzzy finder"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "fzf",
+          "why": "fzf, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "fzf",
+          "why": "fzf via Chocolatey"
+        },
+        {
+          "ecosystem": "github",
+          "id": "junegunn/fzf",
+          "why": "fzf release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "fzf",
+          "why": "fzf via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "fzf",
+          "why": "fzf from the distribution"
+        },
+        {
+          "ecosystem": "dnf",
+          "id": "fzf",
+          "why": "fzf from Fedora"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "fzf",
+          "why": "fzf from Arch"
+        }
+      ]
+    },
+    "json processor": {
+      "keywords": [
+        "jq",
+        "json",
+        "json cli",
+        "query json"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "winget",
+          "id": "jqlang.jq",
+          "why": "jq, command-line JSON processor"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "jq",
+          "why": "jq, per-user"
+        },
+        {
+          "ecosystem": "chocolatey",
+          "id": "jq",
+          "why": "jq via Chocolatey"
+        },
+        {
+          "ecosystem": "github",
+          "id": "jqlang/jq",
+          "why": "jq release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "jq",
+          "why": "jq via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "jq",
+          "why": "jq from the distribution"
+        },
+        {
+          "ecosystem": "dnf",
+          "id": "jq",
+          "why": "jq from Fedora"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "jq",
+          "why": "jq from Arch"
+        }
+      ]
+    },
+    "syntax highlighting pager": {
+      "keywords": [
+        "bat",
+        "cat",
+        "pager",
+        "syntax highlighting"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "winget",
+          "id": "sharkdp.bat",
+          "why": "bat, cat with syntax highlighting"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "bat",
+          "why": "bat, per-user"
+        },
+        {
+          "ecosystem": "cargo",
+          "id": "bat",
+          "why": "bat built from crates.io"
+        },
+        {
+          "ecosystem": "github",
+          "id": "sharkdp/bat",
+          "why": "bat release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "bat",
+          "why": "bat via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "bat",
+          "why": "bat from the distribution (command: batcat)"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "bat",
+          "why": "bat from Arch"
+        }
+      ]
+    },
+    "code statistics": {
+      "keywords": [
+        "tokei",
+        "loc",
+        "lines of code",
+        "count lines",
+        "cloc"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "cargo",
+          "id": "tokei",
+          "why": "tokei, counts lines of code fast"
+        },
+        {
+          "ecosystem": "github",
+          "id": "XAMPPRocky/tokei",
+          "why": "tokei release binaries"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "tokei",
+          "why": "tokei via Homebrew"
+        },
+        {
+          "ecosystem": "scoop",
+          "id": "tokei",
+          "why": "tokei, per-user"
+        },
+        {
+          "ecosystem": "pacman",
+          "id": "tokei",
+          "why": "tokei from Arch"
+        }
+      ]
+    },
+    "python linter": {
+      "keywords": [
+        "lint python",
+        "python lint",
+        "ruff",
+        "flake8",
+        "pylint",
+        "linter python"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "ruff",
+          "why": "Very fast linter and formatter"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "flake8",
+          "why": "Classic style and error checker"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "pylint",
+          "why": "Thorough static analysis"
+        }
+      ]
+    },
+    "python formatter": {
+      "keywords": [
+        "black",
+        "format python",
+        "python format",
+        "formatter python"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "ruff",
+          "why": "Black-compatible formatter, very fast"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "black",
+          "why": "The uncompromising formatter"
+        }
+      ]
+    },
+    "python tooling": {
+      "keywords": [
+        "uv",
+        "pipx",
+        "virtualenv",
+        "venv",
+        "python package manager"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "uv",
+          "why": "Fast installer, venvs and project manager"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "astral-sh.uv",
+          "why": "uv as a standalone app"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "pipx",
+          "why": "Install Python CLI apps in isolation"
+        }
+      ]
+    },
+    "javascript linter": {
+      "keywords": [
+        "eslint",
+        "lint javascript",
+        "js lint",
+        "biome"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "npm",
+          "id": "eslint",
+          "why": "The standard JavaScript linter"
+        },
+        {
+          "ecosystem": "npm",
+          "id": "@biomejs/biome",
+          "why": "Fast linter and formatter in one"
+        }
+      ]
+    },
+    "javascript formatter": {
+      "keywords": [
+        "prettier",
+        "format javascript",
+        "js format"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "npm",
+          "id": "prettier",
+          "why": "Opinionated code formatter"
+        },
+        {
+          "ecosystem": "npm",
+          "id": "@biomejs/biome",
+          "why": "Fast formatter and linter in one"
+        }
+      ]
+    },
+    "ruby linter": {
+      "keywords": [
+        "rubocop",
+        "lint ruby",
+        "ruby lint",
+        "ruby style"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "gem",
+          "id": "rubocop",
+          "why": "Ruby static analyzer and formatter"
+        },
+        {
+          "ecosystem": "gem",
+          "id": "standard",
+          "why": "Zero-config Ruby style guide"
+        }
+      ]
+    },
+    "ruby dependency manager": {
+      "keywords": [
+        "bundler",
+        "bundle",
+        "gemfile"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "gem",
+          "id": "bundler",
+          "why": "Manages a Ruby app's gems"
+        }
+      ]
+    },
+    "php testing": {
+      "keywords": [
+        "phpunit",
+        "pest",
+        "php test",
+        "test php"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "composer",
+          "id": "phpunit/phpunit",
+          "why": "The standard PHP test framework"
+        },
+        {
+          "ecosystem": "composer",
+          "id": "pestphp/pest",
+          "why": "Elegant testing on top of PHPUnit"
+        }
+      ]
+    },
+    "php code style": {
+      "keywords": [
+        "php-cs-fixer",
+        "phpcs",
+        "phpstan",
+        "php lint",
+        "lint php"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "composer",
+          "id": "friendsofphp/php-cs-fixer",
+          "why": "Fixes PHP code style"
+        },
+        {
+          "ecosystem": "composer",
+          "id": "squizlabs/php_codesniffer",
+          "why": "Detects and fixes coding standard violations"
+        },
+        {
+          "ecosystem": "composer",
+          "id": "phpstan/phpstan",
+          "why": "Static analysis for PHP"
+        }
+      ]
+    },
+    "laravel": {
+      "keywords": [
+        "laravel new",
+        "laravel installer"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "composer",
+          "id": "laravel/installer",
+          "why": "Creates new Laravel projects"
+        }
+      ]
+    },
+    "entity framework": {
+      "keywords": [
+        "ef core",
+        "dotnet-ef",
+        "migrations",
+        "efcore"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "dotnet",
+          "id": "dotnet-ef",
+          "why": "EF Core migrations and scaffolding CLI"
+        }
+      ]
+    },
+    "dotnet formatter": {
+      "keywords": [
+        "csharpier",
+        "format c#",
+        "c# formatter"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "dotnet",
+          "id": "csharpier",
+          "why": "Opinionated C# code formatter"
+        },
+        {
+          "ecosystem": "dotnet",
+          "id": "dotnet-outdated-tool",
+          "why": "Shows outdated NuGet dependencies"
+        }
+      ]
+    },
+    "powershell testing": {
+      "keywords": [
+        "pester",
+        "test powershell"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "psgallery",
+          "id": "Pester",
+          "why": "The PowerShell test framework"
+        }
+      ]
+    },
+    "powershell linter": {
+      "keywords": [
+        "psscriptanalyzer",
+        "lint powershell",
+        "powershell lint"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "psgallery",
+          "id": "PSScriptAnalyzer",
+          "why": "Static checker for PowerShell scripts"
+        }
+      ]
+    },
+    "go language server": {
+      "keywords": [
+        "gopls",
+        "go lsp",
+        "go language server"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "go",
+          "id": "golang.org/x/tools/gopls",
+          "why": "Official Go language server"
+        }
+      ]
+    },
+    "go vulnerability check": {
+      "keywords": [
+        "govulncheck",
+        "go vulnerabilities",
+        "go security"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "go",
+          "id": "golang.org/x/vuln/cmd/govulncheck",
+          "why": "Official Go vulnerability scanner"
+        }
+      ]
+    },
+    "dataframes": {
+      "keywords": [
+        "pandas",
+        "polars",
+        "dataframe",
+        "data analysis"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "pandas",
+          "why": "Standard dataframe library"
+        },
+        {
+          "ecosystem": "pypi",
+          "id": "polars",
+          "why": "Fast dataframes in Rust"
+        },
+        {
+          "ecosystem": "conda",
+          "id": "pandas",
+          "why": "pandas from conda-forge"
+        }
+      ]
+    },
+    "numerical computing": {
+      "keywords": [
+        "numpy",
+        "arrays",
+        "matrix",
+        "linear algebra"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "numpy",
+          "why": "N-dimensional arrays and math"
+        },
+        {
+          "ecosystem": "conda",
+          "id": "numpy",
+          "why": "numpy from conda-forge"
+        }
+      ]
+    },
+    "notebooks": {
+      "keywords": [
+        "jupyter",
+        "jupyterlab",
+        "notebook",
+        "notebooks"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "jupyterlab",
+          "why": "JupyterLab notebooks"
+        },
+        {
+          "ecosystem": "conda",
+          "id": "jupyterlab",
+          "why": "JupyterLab from conda-forge"
+        }
+      ]
+    },
+    "http client cli": {
+      "keywords": [
+        "httpie",
+        "curl alternative",
+        "http cli",
+        "api testing"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "pypi",
+          "id": "httpie",
+          "why": "Human-friendly HTTP client"
+        },
+        {
+          "ecosystem": "brew",
+          "id": "httpie",
+          "why": "HTTPie via Homebrew"
+        },
+        {
+          "ecosystem": "apt",
+          "id": "httpie",
+          "why": "HTTPie from the distribution"
+        }
       ]
     }
   }

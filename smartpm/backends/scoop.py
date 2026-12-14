@@ -117,6 +117,13 @@ def parse_version(text: str) -> str | None:
     return None
 
 
+def manifest_depends(manifest: dict) -> set[str]:
+    """Lower-cased app names a Scoop manifest ``depends`` on (bucket prefixes dropped)."""
+    raw = manifest.get("depends") if isinstance(manifest, dict) else None
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return {str(i).split("/")[-1].lower() for i in items if i}
+
+
 class ScoopBackend(Backend):
     """Scoop (per-user, no admin needed)."""
 
@@ -158,6 +165,21 @@ class ScoopBackend(Backend):
             if hit.name.lower() == short:
                 return hit.version
         return None
+
+    def dependents(self, name: str) -> list[str] | None:
+        apps = os.path.join(os.environ.get("SCOOP") or os.path.join(os.path.expanduser("~"), "scoop"), "apps")
+        if not os.path.isdir(apps):
+            return None
+        out = []
+        for app in sorted(os.listdir(apps)):
+            try:
+                with open(os.path.join(apps, app, "current", "manifest.json"), encoding="utf-8") as fh:
+                    deps = manifest_depends(json.load(fh))
+            except (OSError, ValueError):
+                continue
+            if app.lower() != name.lower() and name.lower().split("/")[-1] in deps:
+                out.append(app)
+        return out
 
     def outdated(self) -> list[OutdatedPackage]:
         """``scoop status`` plus version-locked installs it does not report.

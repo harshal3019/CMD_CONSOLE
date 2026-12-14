@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from smartpm.backends.base import Backend
+from smartpm.backends.base import Backend, normalize_software
 from smartpm.models import (
     InstalledPackage,
     OpResult,
@@ -145,6 +145,12 @@ class CargoBackend(Backend):
             except OSError:
                 pass
         return parse_install_list(self.run(["install", "--list"], timeout=120).stdout)
+
+    def software_key(self, name: str) -> str | None:
+        return normalize_software(name)  # crates installed with cargo install are commands
+
+    def dependents(self, name: str) -> list[str] | None:
+        return []  # installed commands are standalone: nothing in this ecosystem depends on them
 
     def outdated(self) -> list[OutdatedPackage]:
         out = []

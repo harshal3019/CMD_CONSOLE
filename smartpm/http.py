@@ -61,6 +61,6 @@ class Http:
             return HttpResult(None)
         return HttpResult(resp.status_code, resp.text, {k.lower(): v for k, v in resp.headers.items()})
 
-    def post_json(self, url: str, body: Any) -> HttpResult:
+    def post_json(self, url: str, body: Any, headers: dict[str, str] | None = None) -> HttpResult:
         """POST ``body`` as JSON to ``url`` and decode the JSON reply."""
-        return self._request("POST", url, json=body)
+        return self._request("POST", url, json=body, headers=headers)

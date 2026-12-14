@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 
-from smartpm.backends.base import Backend
+from smartpm.backends.base import Backend, normalize_software
 from smartpm.backends.tables import (
     Table,
     clean_version,
@@ -220,6 +220,12 @@ class WingetBackend(Backend):
     install_hint = "Install 'App Installer' from the Microsoft Store: ms-windows-store://pdp/?productid=9NBLGGH4NNS1"
     #: winget source this backend uses (subclasses: msstore).
     source = "winget"
+
+    def software_key(self, name: str) -> str | None:
+        # "Git.Git" / "sharkdp.fd" -> the product part. Longer ids (Python.Python.3.13) and Store
+        # product ids are linked only through data/equivalents.json.
+        parts = name.split(".")
+        return normalize_software(parts[1]) if len(parts) == 2 else None
 
     def _src(self) -> list[str]:
         return ["--source", self.source]

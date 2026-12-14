@@ -79,6 +79,14 @@ def facts_from_json(data: dict) -> PackageFacts:
     )
 
 
+def parse_required_by(text: str) -> list[str] | None:
+    """``Required-by:`` names from ``pip show`` / ``uv pip show`` (None if the line is missing)."""
+    for line in text.splitlines():
+        if line.lower().startswith("required-by:"):
+            return [n.strip() for n in line.split(":", 1)[1].split(",") if n.strip()]
+    return None
+
+
 class PypiBackend(Backend):
     """Python packages from PyPI."""
 
@@ -153,6 +161,10 @@ class PypiBackend(Backend):
             if normalize(p.name) == key:
                 return p.version
         return None
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self._pip(["show", name], timeout=120)
+        return parse_required_by(res.stdout) if res.ok else None
 
     def outdated(self) -> list[OutdatedPackage]:
         res = self._pip(["list", "--outdated", "--format", "json"], timeout=300)

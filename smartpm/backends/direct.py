@@ -19,7 +19,7 @@ import shutil
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from smartpm.backends.base import Backend
+from smartpm.backends.base import Backend, normalize_software
 from smartpm.direct.assets import Asset, asset_ext, checksum_candidates, digest_sha256, parse_checksum, pick_asset
 from smartpm.direct.download import Downloader
 from smartpm.direct.store import AppManifest, AppStore, VersionRecord, command_of, extract, find_commands, now
@@ -335,6 +335,12 @@ class GithubBackend(DirectBackend):
             downloads=downloads,
             deprecated=bool(repo.get("archived")),
         )
+
+    def software_key(self, name: str) -> str | None:
+        return normalize_software(name.split("/")[-1])
+
+    def dependents(self, name: str) -> list[str] | None:
+        return []  # portable apps are standalone: nothing installed by smartpm depends on them
 
     def outdated(self) -> list[OutdatedPackage]:
         out = []

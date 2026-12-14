@@ -171,6 +171,10 @@ class BrewBackend(Backend):
         info = self.info(name)
         return (info.extra.get("installed") or None) if info else None
 
+    def dependents(self, name: str) -> list[str] | None:
+        res = self._brew(["uses", "--installed", name], timeout=300)
+        return sorted({ln.strip() for ln in res.stdout.splitlines() if ln.strip()}) if res.ok else None
+
     def outdated(self) -> list[OutdatedPackage]:
         return parse_outdated_json(self._brew(["outdated", "--json=v2"], timeout=300).stdout)
 

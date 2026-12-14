@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 
-from smartpm.backends.base import Backend
+from smartpm.backends.base import Backend, normalize_software
 from smartpm.backends.tables import clean_version
 from smartpm.models import InstalledPackage, OpResult, OutdatedPackage, PackageInfo, SearchResult
 from smartpm.platform import is_admin
@@ -73,6 +73,14 @@ def parse_info(text: str, name: str) -> PackageInfo | None:
     )
 
 
+NUSPEC_DEP_RE = re.compile(r"<dependency\b[^>]*\bid\s*=\s*[\"']([^\"']+)[\"']", re.I)
+
+
+def nuspec_dependencies(xml: str) -> set[str]:
+    """Lower-cased dependency ids declared in a .nuspec file."""
+    return {m.lower() for m in NUSPEC_DEP_RE.findall(xml)}
+
+
 class ChocoBackend(Backend):
     """Chocolatey (machine-wide; installs need an elevated terminal)."""
 
@@ -122,6 +130,26 @@ class ChocoBackend(Backend):
     def installed(self) -> list[InstalledPackage]:
         args = ["list", "--limit-output"] + (["--local-only"] if self._major() < 2 else [])
         return parse_list(self.run(args, timeout=120).stdout)
+
+    def software_key(self, name: str) -> str | None:
+        return normalize_software(re.sub(r"\.(install|portable|commandline)$", "", name, flags=re.I))
+
+    def dependents(self, name: str) -> list[str] | None:
+        root = os.environ.get("ChocolateyInstall") or r"C:\ProgramData\chocolatey"
+        lib = os.path.join(root, "lib")
+        if not os.path.isdir(lib):
+            return None
+        out = []
+        for pkg in sorted(os.listdir(lib)):
+            nuspec = os.path.join(lib, pkg, f"{pkg}.nuspec")
+            try:
+                with open(nuspec, encoding="utf-8-sig") as fh:
+                    deps = nuspec_dependencies(fh.read())
+            except OSError:
+                continue
+            if pkg.lower() != name.lower() and name.lower() in deps:
+                out.append(pkg)
+        return out
 
     def outdated(self) -> list[OutdatedPackage]:
         return parse_outdated(self.run(["outdated", "--limit-output"], timeout=300).stdout)

@@ -20,7 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+# CSI sequences (colours), and OSC sequences such as hyperlinks ("ESC ] 8 ;; url ESC \"), which
+# end with BEL or with ST (ESC \).
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 SPINNER_RE = re.compile(r"^\s*[-\\|/]\s*$")
 PROGRESS_RE = re.compile(r"^\s*[▀-▟\s]+\s+[\d.]+\s*(?:[KMG]?B|%)")
 

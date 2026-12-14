@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from smartpm.backends.base import Backend
+from smartpm.backends.base import Backend, normalize_software
 from smartpm.models import (
     InstalledPackage,
     OpResult,
@@ -176,6 +176,12 @@ class GoBackend(Backend):
 
     def installed(self) -> list[InstalledPackage]:
         return [InstalledPackage("go", b.path or "", b.version, source=b.module) for b in self.binaries()]
+
+    def software_key(self, name: str) -> str | None:
+        return normalize_software(name.rstrip("/").split("/")[-1])  # golang.org/x/tools/gopls -> gopls
+
+    def dependents(self, name: str) -> list[str] | None:
+        return []  # installed commands are standalone: nothing in this ecosystem depends on them
 
     def outdated(self) -> list[OutdatedPackage]:
         out = []

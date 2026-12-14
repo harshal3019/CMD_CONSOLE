@@ -47,3 +47,14 @@ Captured with `SMARTPM_CAPTURE_DIR` during live install/upgrade/downgrade/uninst
 | `github/not_found.json` | **real** 404 body for a missing repository |
 
 Pipeline tests build their own zip/tar archives at test time; no release binaries are stored.
+
+## Phase 5 (2026-12-14)
+
+| File | Source |
+|---|---|
+| `why/pip_show_idna.txt`, `why/pip_show_requests.txt` | **real** `pip show` output (pip 24.2, a venv with requests installed); the Location path is anonymised |
+| `why/composer_depends.txt`, `why/composer_depends_root_only.txt` | **real** `composer depends ... --no-ansi` (Composer 2.8.4, throwaway project requiring guzzlehttp/psr7) |
+
+npm, gem, apt, dnf, pacman, Chocolatey and Scoop dependents are tested with inline samples in each
+tool's documented format (npm has no global packages on the capture machine; the others are not installed there).
+Claude API replies are built in the tests in the documented Messages API shape.

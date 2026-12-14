@@ -204,7 +204,7 @@ def test_recommend_prefers_available_manager(monkeypatch):
 
     monkeypatch.setattr(base.sys, "platform", "win32")  # Scoop only exists on Windows
     registry = Registry(runner=FakeRunner(["scoop"]), http=FakeHttp())
-    recs = recommend("git", registry)
+    recs = recommend("git", registry).recommendations
     assert recs[0].task == "version control"
     top = next(r for r in recs if r.available)
     assert top.ecosystem == "scoop"

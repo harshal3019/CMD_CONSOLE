@@ -7,6 +7,7 @@ operations into calls to the native tool and parse its output.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from abc import ABC, abstractmethod
 
@@ -22,6 +23,12 @@ from smartpm.models import (
 )
 from smartpm.runner import RunResult, Runner
 from smartpm.versions import compare_versions
+
+
+def normalize_software(name: str) -> str | None:
+    """Lower-case alphanumerics only ("Git" -> "git", "fd-find" -> "fdfind"); None if empty."""
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    return key or None
 
 
 class Backend(ABC):
@@ -173,6 +180,23 @@ class Backend(ABC):
         for pkg in self.installed():
             if pkg.name.lower() == key:
                 return pkg.version
+        return None
+
+    def software_key(self, name: str) -> str | None:
+        """Ecosystem-neutral key used to spot the same software installed by two managers.
+
+        Apps: the lower-cased name without punctuation. Language libraries: None (a PyPI and an
+        npm package with the same name are usually different things); data/equivalents.json
+        links the exceptions.
+        """
+        return normalize_software(name) if self.kind == "app" else None
+
+    def dependents(self, name: str) -> list[str] | None:
+        """Installed packages in this ecosystem that depend on ``name``.
+
+        ``[]`` = checked, nothing depends on it. ``None`` = this ecosystem cannot tell (never
+        assume "safe to remove" from it).
+        """
         return None
 
     @abstractmethod

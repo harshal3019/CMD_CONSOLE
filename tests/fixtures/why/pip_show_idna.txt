@@ -1,0 +1,10 @@
+Name: idna
+Version: 3.22
+Summary: Internationalized Domain Names in Applications (IDNA)
+Home-page: 
+Author: 
+Author-email: Kim Davies <kim+pypi@gumleaf.org>
+License: 
+Location: C:\Users\u\venv\Lib\site-packages
+Requires: 
+Required-by: requests

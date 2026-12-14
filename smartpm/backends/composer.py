@@ -114,6 +114,19 @@ def facts_from_package(pkg: dict) -> PackageFacts:
     )
 
 
+def parse_depends(text: str) -> list[str]:
+    """Packages from ``composer depends <pkg>`` lines ("vendor/pkg v1.0 requires x (^1)").
+
+    The root project (``__root__`` or version ``-``) requires it directly; that is not a dependent.
+    """
+    out: list[str] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] == "requires" and "/" in parts[0] and parts[1] != "-" and parts[0] not in out:
+            out.append(parts[0])
+    return out
+
+
 class ComposerBackend(Backend):
     """PHP packages via Composer (global or the project in the current directory)."""
 
@@ -173,6 +186,12 @@ class ComposerBackend(Backend):
         if NO_MANIFEST_MARKER in res.output.lower():
             return []  # no composer.json yet: nothing required
         return parse_show(res.stdout)
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self._run("depends", name, timeout=300)
+        if NO_MANIFEST_MARKER in res.output.lower():
+            return None
+        return parse_depends(res.stdout + "\n" + res.stderr)
 
     def outdated(self) -> list[OutdatedPackage]:
         res = self._run("outdated", "--direct", "--format=json", timeout=300)

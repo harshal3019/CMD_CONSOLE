@@ -24,6 +24,8 @@ from smartpm.policy import load_policy
 from smartpm.models import Verdict, to_dict
 from smartpm.paths import data_dir, db_path
 from smartpm.platform import is_admin, powershell_execution_policy
+from smartpm import insight
+from smartpm.llm import ClaudeAdvisor
 from smartpm.recommend import recommend as rank
 from smartpm.safety import SafetyChecker, SafetyReport
 from smartpm.spec import canonical_ecosystem, parse_ref
@@ -529,21 +531,114 @@ def rollback(entry_id: Optional[int] = typer.Argument(None, help="History id (de
     raise typer.Exit(0 if outcome.ok else EXIT_FAILED)
 
 
+#: Builds the optional Claude advisor (None when no key is set). Tests replace it.
+advisor_factory: Callable[[], Optional[ClaudeAdvisor]] = ClaudeAdvisor.from_env
+
+
 @app.command("recommend")
 @handle_errors
-def recommend_cmd(task: str, limit: int = typer.Option(5, help="Max options.")) -> None:
+def recommend_cmd(
+    task: str,
+    limit: int = typer.Option(5, help="Max options."),
+    explain_score: bool = typer.Option(False, "--explain-score", help="Show how each score is made up."),
+    ai: bool = typer.Option(False, "--ai", help="Also ask Claude (needs ANTHROPIC_API_KEY), even when the catalog has matches."),
+    refresh: bool = typer.Option(False, "--refresh", help="Ask Claude again instead of using the cached answer."),
+) -> None:
     """Recommend verified packages for a task, ranked for this machine."""
     engine = engine_factory()
-    recs = rank(task, engine.registry)[:limit]
-    if not recs:
-        raise SmartpmError(f"No catalog entry for '{task}'.", hint=f"Try: smartpm search {task}")
+    advisor = advisor_factory()
+    if ai and advisor is None:
+        raise SmartpmError("--ai needs Claude credentials.",
+                           hint="Set a key: $env:ANTHROPIC_API_KEY = '<key>'  (export ANTHROPIC_API_KEY=... on Linux/macOS)")
+    result = rank(task, engine.registry, advisor=advisor, ask_llm=ai, refresh=refresh, os_name=setupfile.current_os(),
+                  progress=None if STATE["json"] else (lambda m: console.print(m, style="dim", markup=False)))
+    recs = result.recommendations[:limit]
     if STATE["json"]:
-        emit_json(recs)
+        emit_json({"task": task, "recommendations": recs, "claude": {
+            "used": result.llm_used, "cached": result.llm_cached, "model": result.llm_model, "error": result.llm_error},
+            "rejected": result.rejected})
+        if not recs:
+            raise typer.Exit(EXIT_FAILED)
         return
-    table = Table("Score", "Ref", "Why", "Manager")
+    if result.llm_error:
+        console.print(f"Claude: {result.llm_error}", style="yellow", markup=False)
+    if not recs:
+        hint = f"Try: smartpm search {task}"
+        if advisor is None:
+            hint += "   (or set ANTHROPIC_API_KEY so smartpm can ask Claude)"
+        raise SmartpmError(f"No verified recommendation for '{task}'.", hint=hint)
+    cols = ["Score", "Ref", "Why", "Manager", "Source"]
+    if explain_score:
+        cols += ["Task", "Mgr", "Inst", "Rank"]
+    table = Table(*cols)
     for r in recs:
-        table.add_row(f"{r.score:.0f}", f"{r.ecosystem}:{r.id}", r.why, "ok" if r.available else "missing")
+        row = [f"{r.score:.0f}", f"{r.ecosystem}:{r.id}", r.why, "ok" if r.available else "missing",
+               "catalog" if r.source == "catalog" else "Claude (verified)"]
+        if explain_score:
+            b = r.breakdown
+            row += [f"{b['task_match']:g}", f"{b['manager_available']:g}", f"{b['already_installed']:g}", f"{b['rank']:g}"]
+        table.add_row(*row)
     console.print(table)
+    if explain_score:
+        console.print("Score = Task (task match, up to 40; Claude suggestions 30) + Mgr (manager installed, 30) "
+                      "+ Inst (already installed, 20) + Rank (list position, up to 10).", style="dim", markup=False)
+        for line in result.rejected:
+            console.print(f"Dropped Claude suggestion {line}", style="dim", markup=False)
+    if result.llm_used and not result.llm_error:
+        console.print(f"Claude ({result.llm_model}){' - cached answer' if result.llm_cached else ''}; "
+                      "every suggestion was checked against its registry.", style="dim", markup=False)
+
+
+REMOVAL_LABEL = {"safe": "SAFE TO REMOVE", "not_safe": "NOT SAFE TO REMOVE", "unknown": "UNKNOWN"}
+REMOVAL_STYLE = {"safe": "green", "not_safe": "red", "unknown": "yellow"}
+
+
+@app.command("why")
+@handle_errors
+def why_cmd(package: str, project: bool = PROJECT_OPT) -> None:
+    """Who depends on PACKAGE (per ecosystem) and whether removing it is safe."""
+    engine = engine_factory()
+    reports = insight.why(engine.registry, engine.db, ref_of(package, project))
+    if STATE["json"]:
+        emit_json(reports)
+        return
+    for r in reports:
+        console.print(f"{r.ecosystem}:{r.name} {r.installed_version or ''}".rstrip(), style="bold", markup=False)
+        if r.dependents is None:
+            console.print("  Depended on by: unknown", markup=False)
+        else:
+            console.print("  Depended on by: " + (", ".join(r.dependents) if r.dependents else "nothing"), markup=False)
+        console.print(f"  {REMOVAL_LABEL[r.removal]}", style=REMOVAL_STYLE[r.removal], markup=False)
+        for reason in r.reasons:
+            console.print(f"  - {reason}", markup=False)
+
+
+@app.command("duplicates")
+@handle_errors
+def duplicates_cmd(eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Only these ecosystems (two or more).")) -> None:
+    """Find software installed through more than one package manager (e.g. git via winget AND scoop)."""
+    engine = engine_factory()
+    wanted = ecos(eco)
+    installed = None
+    if wanted:
+        installed = {}
+        for name in wanted:
+            backend = engine.backend_for(name)
+            installed[name] = backend.installed()
+    groups = insight.find_duplicates(engine.registry, installed)
+    if STATE["json"]:
+        emit_json([{"software": g.software, "ecosystems": g.ecosystems, "packages": g.packages} for g in groups])
+        return
+    if not groups:
+        console.print("No duplicates: no software is installed through more than one package manager.", markup=False)
+        return
+    table = Table("Software", "Installed via", "Remove one with")
+    for g in groups:
+        via = "\n".join(f"{p.ecosystem}:{p.name} {p.version or ''}".rstrip() for p in g.packages)
+        table.add_row(g.software, via, f"smartpm uninstall {g.packages[-1].ecosystem}:{g.packages[-1].name}")
+    console.print(table)
+    console.print(f"{len(groups)} duplicate(s). Two copies can shadow each other on PATH and update separately; "
+                  "check `smartpm why <ref>` before removing one.", style="dim", markup=False)
 
 
 @snapshot_app.command("save")

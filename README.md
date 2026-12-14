@@ -10,12 +10,12 @@ so it can be undone.
 | Universal | `smartpm install git npm:typescript pip:requests@2.31.0` works the same for every ecosystem |
 | Safe | ALLOW / CAUTION / BLOCK check before every install (non-existent/hallucinated names, typosquats, known-malicious and vulnerable versions) |
 | Reversible | history with from/to versions, `rollback`, pins, machine snapshots |
-| Smart | `recommend <task>` ranks verified options for *this* machine |
+| Smart | `recommend <task>` ranks verified options for *this* machine (optionally asking Claude); `why` and `duplicates` explain what is installed |
 | Scriptable | `--json` on every command, `--yes` for unattended runs, meaningful exit codes |
 
 ## Status
 
-**Phase 4 (sysadmin: setup files, policy, audit, unattended mode) complete.** 19 backends:
+**Phase 5 (smart layer: Claude suggestions, `--explain-score`, `why`, duplicates) complete.** 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -34,6 +34,7 @@ so it can be undone.
 | Composer 2.8 | live captures (global + project) |
 | PowerShell Gallery | live: doctor, search, info, check (incl. typos), list, outdated on Windows PowerShell 5.1 / PowerShellGet 1.0.0.1 |
 | Setup files / policy / audit | live (2026-12-14): `apply` of a url + PyPI + pinned-package file installed everything (ripgrep SHA256-verified), the re-run changed nothing, a denied package and a policy version violation were blocked with exit 2 (also with `--force`), and every step landed in the audit log |
+| Smart layer | live (2026-12-14): `why` on PyPI (idna: NOT SAFE, needed by requests; requests: SAFE) and winget (UNKNOWN), `recommend --explain-score`, `duplicates`; all 159 catalog/equivalents ids confirmed by `tools/verify_data.py`. The Claude path is tested with recorded API replies only (no API key on the test machine) |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
 | apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
 
@@ -99,7 +100,9 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
 | `smartpm use <ref>@<version>` | Switch a side-by-side app (`gh:`/`url:`) to another installed version |
 | `smartpm snapshot save\|list\|diff <name>` | Record the whole machine; compare later |
-| `smartpm recommend "<task>"` | Ranked verified options from the catalog |
+| `smartpm recommend "<task>" [--explain-score] [--ai] [--refresh]` | Ranked verified options (catalog, plus Claude when configured) |
+| `smartpm why <ref>` | Which installed packages depend on it (per ecosystem) and whether removing it is safe |
+| `smartpm duplicates [-e eco]` | Software installed through more than one manager (git via winget *and* scoop) |
 | `smartpm apply <file> [--dry-run]` | Bring the machine to a declarative setup file (YAML or JSON); shows the plan first |
 | `smartpm export [file] [-e eco] [--no-versions]` | Write this machine as a setup file (stdout without a file) |
 | `smartpm policy show` | The policy in force and where it came from |
@@ -151,6 +154,45 @@ version and its shims. Tags are shown without their prefix (`v0.75.0`, `jq-1.8.2
 Set `GITHUB_TOKEN` (or `GH_TOKEN`) to raise GitHub's API limit from 60 to 5000 requests an hour.
 The token is only sent to `api.github.com`, never with downloads. `url:` installs have no registry
 behind them, so their safety verdict is always at least CAUTION.
+
+## Recommendations, `why` and duplicates
+
+`smartpm recommend "fuzzy finder"` ranks options from the bundled catalog (36 tasks across all
+ecosystems; every id checked against its registry with `tools/verify_data.py`). `--explain-score`
+shows how each score is made: task match (up to 40) + manager installed here (30) + already
+installed (20) + position in the list (up to 10).
+
+**Claude (optional).** With `ANTHROPIC_API_KEY` set (or `ANTHROPIC_AUTH_TOKEN`), smartpm asks
+Claude (`claude-opus-5-5`; `SMARTPM_LLM_MODEL` to change) when the catalog has no match, or always
+with `--ai`. Claude only *suggests*: each suggested id is checked against its real registry and
+dropped if it cannot be confirmed (`--explain-score` lists what was dropped), so an invented package
+is never shown. Answers are cached for 30 days per task, OS and set of available managers
+(`--refresh` asks again; the cache is `llm-cache.json` in the state directory). What is sent: the task
+text, the OS name and the names of the available package managers; nothing about installed
+packages. `SMARTPM_LLM=off` disables it even when a key is set.
+
+**`smartpm why <ref>`** asks the ecosystem's own tool what depends on the package and gives a
+verdict: *SAFE TO REMOVE* (nothing depends on it), *NOT SAFE* (lists the dependents) or *UNKNOWN*
+(the ecosystem cannot tell, e.g. winget; never assumed safe). It also mentions pins and copies
+installed through other managers. Without an ecosystem (`smartpm why git`) every manager is checked.
+
+| Ecosystem | How dependents are found |
+|---|---|
+| PyPI | `pip show` *Required-by* |
+| npm | `npm ls -g --all --json` tree |
+| Composer | `composer depends` |
+| RubyGems | `gem dependency --reverse-dependencies` |
+| Homebrew | `brew uses --installed` |
+| apt / dnf / pacman | `apt-cache rdepends --installed` / `dnf repoquery --whatrequires` / `pacman -Qi` |
+| Chocolatey / Scoop | installed `.nuspec` dependencies / installed manifests' `depends` |
+| cargo, go, dotnet tool, gh:, url: | standalone commands: nothing depends on them |
+| winget, Store, conda, PowerShell Gallery | unknown |
+
+**`smartpm duplicates`** finds the same software installed by two managers, e.g. git via winget and
+scoop, or ripgrep via winget, cargo and `gh:`. Matching uses `data/equivalents.json` (verified id
+groups such as winget `BurntSushi.ripgrep.MSVC` = scoop `ripgrep` = cargo `ripgrep`) and, for app
+managers, the product name. Language libraries are never matched by name alone (PyPI `requests` and
+npm `requests` are different things).
 
 ## Setup files (`apply` / `export`)
 
@@ -263,8 +305,12 @@ smartpm/
   audit.py          Append-only JSONL audit log.
   fileformat.py     YAML/JSON read and write.
   spec.py           Ref parsing + ecosystem aliases. Rejects shell metacharacters.
-  recommend.py      Catalog-based ranking with explainable score breakdown.
+  recommend.py      Ranking with explainable score breakdown (catalog + verified Claude suggestions).
+  llm.py            Optional Claude client (Messages API over httpx), answer cache.
+  insight.py        `why` (dependents, removal verdict) and duplicate detection. Read-only.
   data/catalog.json Task -> package ids. Every id verified against its registry.
+  data/equivalents.json  Same software under different managers (verified ids).
+tools/verify_data.py     Re-checks every id in the data files against the live registries.
   data/popular.json Typosquat reference names.
 ```
 
@@ -329,5 +375,5 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 2. ~~**More ecosystems**~~ (done; open items: live runs where the tools are missing, `check` without the native tool installed, pins per project scope).
 3. ~~**direct backend**~~ (done; open items: removing one old side-by-side version, `.7z` assets, GitHub Enterprise hosts).
 4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
-5. **Smart layer:** larger catalog, cached LLM answers, `why`, duplicate detection.
+5. ~~**Smart layer**~~ (done; open items: live Claude run with a real key, `why` for winget/conda/PowerShell Gallery, recursive dependents).
 6. **Polish:** completion, self-update, PyPI + winget packaging.

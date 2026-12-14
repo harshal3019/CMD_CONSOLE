@@ -90,6 +90,25 @@ def facts_from_json(gem: dict, versions: list | None) -> PackageFacts:
     )
 
 
+USED_BY_RE = re.compile(r"^\s{4}(?P<gem>\S+?)-\d[^\s]*\s")
+
+
+def parse_used_by(text: str) -> list[str]:
+    """Gem names under "Used by" in ``gem dependency NAME --reverse-dependencies``."""
+    out: list[str] = []
+    section = False
+    for line in text.splitlines():
+        if line.strip().lower() == "used by":
+            section = True
+            continue
+        if line.startswith("Gem "):
+            section = False
+        m = USED_BY_RE.match(line + " ") if section else None
+        if m and m.group("gem") not in out:
+            out.append(m.group("gem"))
+    return out
+
+
 class GemBackend(Backend):
     """Ruby gems (rubygems.org)."""
 
@@ -150,6 +169,10 @@ class GemBackend(Backend):
 
     def installed_version(self, name: str) -> str | None:
         return _highest(self.installed_versions().get(name, []))
+
+    def dependents(self, name: str) -> list[str] | None:
+        res = self.run(["dependency", f"^{re.escape(name)}$", "--reverse-dependencies"], timeout=300)
+        return parse_used_by(res.stdout) if res.ok else None
 
     def outdated(self) -> list[OutdatedPackage]:
         return parse_outdated(self.run(["outdated"], timeout=300).stdout)

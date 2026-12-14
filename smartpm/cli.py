@@ -14,10 +14,13 @@ from rich.console import Console
 from rich.table import Table
 
 from smartpm import __version__
+from smartpm.audit import AuditLog, read_events
 from smartpm.backends import Registry
 from smartpm.db import StateDB
 from smartpm.engine import ActionOutcome, Engine
-from smartpm.errors import EXIT_BLOCKED, EXIT_FAILED, EXIT_PARTIAL, SmartpmError
+from smartpm.errors import EXIT_BLOCKED, EXIT_FAILED, EXIT_PARTIAL, BlockedError, SmartpmError
+from smartpm import fileformat, setupfile
+from smartpm.policy import load_policy
 from smartpm.models import Verdict, to_dict
 from smartpm.paths import data_dir, db_path
 from smartpm.platform import is_admin, powershell_execution_policy
@@ -32,10 +35,12 @@ app = typer.Typer(
 )
 snapshot_app = typer.Typer(help="Save and compare machine snapshots.", no_args_is_help=True)
 app.add_typer(snapshot_app, name="snapshot")
+policy_app = typer.Typer(help="Show the organisation policy smartpm enforces.", no_args_is_help=True)
+app.add_typer(policy_app, name="policy")
 
 console = Console(highlight=False, soft_wrap=False)
 err_console = Console(stderr=True, highlight=False)
-STATE: dict[str, Any] = {"json": False, "yes": False}
+STATE: dict[str, Any] = {"json": False, "yes": False, "silent": False}
 
 VERDICT_STYLE = {Verdict.ALLOW: "green", Verdict.CAUTION: "yellow", Verdict.BLOCK: "red"}
 
@@ -43,7 +48,8 @@ VERDICT_STYLE = {Verdict.ALLOW: "green", Verdict.CAUTION: "yellow", Verdict.BLOC
 def default_engine() -> Engine:
     """Build the real engine (tests replace ``engine_factory``)."""
     registry = Registry()
-    return Engine(registry, StateDB(db_path()), SafetyChecker(registry.http))
+    return Engine(registry, StateDB(db_path()), SafetyChecker(registry.http),
+                  policy=load_policy(registry.http), audit=AuditLog())
 
 
 engine_factory: Callable[[], Engine] = default_engine
@@ -114,6 +120,10 @@ def print_safety(name: str, report: SafetyReport) -> None:
     console.print(f"[{style}]{report.verdict.value}[/{style}]  {name}")
     for reason in report.reasons:
         console.print(f"  - {reason}", markup=False)
+    if report.policy:
+        console.print("[red]POLICY BLOCK[/red]")
+        for reason in report.policy:
+            console.print(f"  - {reason}", markup=False)
 
 
 def print_outcome(o: ActionOutcome) -> None:
@@ -140,11 +150,13 @@ def print_outcome(o: ActionOutcome) -> None:
 
 
 def outcomes_exit(outcomes: list[ActionOutcome]) -> int:
-    """0 all ok, 1 all failed, 3 partial."""
+    """0 all ok; 3 some ok, some not; 2 nothing ok and every failure a refusal (policy/safety); else 1."""
     failed = [o for o in outcomes if not o.ok]
     if not failed:
         return 0
-    return EXIT_FAILED if len(failed) == len(outcomes) else EXIT_PARTIAL
+    if len(failed) < len(outcomes):
+        return EXIT_PARTIAL
+    return EXIT_BLOCKED if all(o.blocked for o in failed) else EXIT_FAILED
 
 
 # ----- global options ------------------------------------------------------
@@ -153,6 +165,7 @@ def main_callback(
     ctx: typer.Context,
     json_out: bool = typer.Option(False, "--json", help="Machine-readable JSON output."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Answer yes to prompts (unattended)."),
+    silent: bool = typer.Option(False, "--silent", "-s", help="Print only errors (and --json output). For scripts and scheduled tasks."),
     version: bool = typer.Option(False, "--version", help="Show version and exit.", is_eager=True),
 ) -> None:
     """Global options."""
@@ -161,6 +174,8 @@ def main_callback(
         raise typer.Exit()
     STATE["json"] = json_out
     STATE["yes"] = yes
+    STATE["silent"] = silent
+    console.quiet = silent
     if ctx.invoked_subcommand is None:
         console.print(ctx.get_help(), markup=False)
         raise typer.Exit()
@@ -270,10 +285,11 @@ def check(ref: str, project: bool = PROJECT_OPT) -> None:
     engine = engine_factory()
     backend, name, report = engine.check(ref_of(ref, project))
     if STATE["json"]:
-        emit_json({"ref": f"{backend.name}:{name}", "verdict": report.verdict, "reasons": report.reasons, "facts": report.facts})
+        emit_json({"ref": f"{backend.name}:{name}", "verdict": report.verdict, "reasons": report.reasons,
+                   "policy": report.policy, "facts": report.facts})
     else:
         print_safety(f"{backend.name}:{name}", report)
-    if report.verdict is Verdict.BLOCK:
+    if report.verdict is Verdict.BLOCK or report.policy:
         raise typer.Exit(EXIT_BLOCKED)
 
 
@@ -300,6 +316,15 @@ def install(
         if dry_run:
             outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}", safety=report, skipped=True))
             continue
+        if report.policy:
+            blocked = True
+            outcomes.append(ActionOutcome(backend.name, name, "install", False, message="Blocked by policy: " + " ".join(report.policy),
+                                          safety=report, blocked=True))
+            try:  # records the refusal in history and the audit log
+                engine.install(ref, force=force, safety=report)
+            except SmartpmError:
+                pass
+            continue
         if report.verdict is Verdict.CAUTION and not confirm(f"Install {label} despite CAUTION?"):
             outcomes.append(ActionOutcome(backend.name, name, "install", False, message="Not confirmed.", safety=report))
             continue
@@ -311,14 +336,15 @@ def install(
                 err_console.print(f"[red]{exc.message}[/red]")
                 if exc.hint:
                     err_console.print(f"[cyan]Fix:[/cyan] {exc.hint}")
-            outcomes.append(ActionOutcome(backend.name, name, "install", False, message=exc.message, safety=report))
+            outcomes.append(ActionOutcome(backend.name, name, "install", False, message=exc.message, safety=report,
+                                          blocked=exc.exit_code == EXIT_BLOCKED))
             continue
         outcomes.append(outcome)
         if not STATE["json"]:
             print_outcome(outcome)
     if STATE["json"]:
         emit_json({"results": outcomes})
-    code = EXIT_BLOCKED if blocked and all(not o.ok for o in outcomes) else outcomes_exit(outcomes)
+    code = outcomes_exit(outcomes)
     raise typer.Exit(code)
 
 
@@ -359,16 +385,24 @@ def upgrade(
         notify = None if STATE["json"] else (lambda m: console.print(m, markup=False))
         outcomes = engine.upgrade_all(ecos(eco), notify).outcomes
     elif refs:
-        outcomes = [engine.upgrade(ref_of(r, project)) for r in refs]
+        outcomes = []
+        for raw in refs:
+            ref = ref_of(raw, project)
+            try:
+                outcomes.append(engine.upgrade(ref))
+            except SmartpmError as exc:
+                outcomes.append(ActionOutcome(ref.ecosystem or "?", ref.name, "upgrade", False, message=exc.message,
+                                              hint=exc.hint, blocked=isinstance(exc, BlockedError)))
     else:
         raise SmartpmError("Nothing to upgrade.", hint="smartpm upgrade <pkg>   or   smartpm upgrade --all")
+    summary = {"upgraded": sum(1 for o in outcomes if o.ok and not o.skipped), "skipped": sum(1 for o in outcomes if o.skipped),
+               "blocked": sum(1 for o in outcomes if o.blocked), "failed": sum(1 for o in outcomes if not o.ok and not o.blocked)}
     if STATE["json"]:
-        emit_json({"results": outcomes})
+        emit_json({"results": outcomes, "summary": summary})
     else:
         for o in outcomes:
             print_outcome(o)
-        done = sum(1 for o in outcomes if o.ok and not o.skipped)
-        console.print(f"{done} upgraded, {sum(o.skipped for o in outcomes)} skipped, {sum(not o.ok for o in outcomes)} failed.")
+        console.print(f"{summary['upgraded']} upgraded, {summary['skipped']} skipped, {summary['blocked']} blocked, {summary['failed']} failed.")
     raise typer.Exit(outcomes_exit(outcomes))
 
 
@@ -550,6 +584,129 @@ def snapshot_diff(name: str) -> None:
     table = Table("Change", "Ref", "Snapshot", "Current")
     for d in diff:
         table.add_row(d["change"], f"{d['ecosystem']}:{d['name']}", d["snapshot"] or "-", d["current"] or "-")
+    console.print(table)
+
+
+# ----- sysadmin: apply / export / policy / audit --------------------------------
+PLAN_STYLE = {"install": "green", "upgrade": "green", "downgrade": "yellow", "pin": "cyan", "remove": "red",
+              "noop": "dim", "blocked": "red", "error": "red"}
+
+
+def _read_setup(file: str) -> Any:
+    """A setup document from a local file or an https URL."""
+    if file.lower().startswith("https://"):
+        from smartpm.http import Http
+
+        res = Http(timeout=30).get_text(file)
+        if not res.ok or not isinstance(res.data, str):
+            raise SmartpmError(f"Could not download {file} (HTTP {res.status or 'unreachable'}).")
+        return fileformat.parse(res.data, file)
+    from pathlib import Path
+
+    return fileformat.load(Path(file))
+
+
+@app.command()
+@handle_errors
+def apply(
+    file: str = typer.Argument(..., help="Setup file (YAML or JSON), local path or https URL."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan only."),
+) -> None:
+    """Bring this machine to the state a setup file describes (idempotent)."""
+    engine = engine_factory()
+    setup = setupfile.parse_setup(_read_setup(file))
+    plan = setupfile.plan_setup(engine, setup)
+    changes = [p for p in plan if p.changes]
+    problems = [p for p in plan if p.action in ("blocked", "error")]
+    if not STATE["json"]:
+        table = Table("Action", "Ref", "From", "To", "Why")
+        for p in plan:
+            style = PLAN_STYLE.get(p.action, "")
+            table.add_row(f"[{style}]{p.action}[/{style}]", p.ref if not p.ecosystem or p.name is None else f"{p.ecosystem}:{p.name}",
+                          p.from_version or "-", p.to_version or ("latest" if p.action == "install" else "-"), p.reason)
+        console.print(table)
+        console.print(f"{len(changes)} change(s), {sum(p.action == 'noop' for p in plan)} already as wanted, {len(problems)} problem(s).")
+    if dry_run or (not changes and not problems):
+        if STATE["json"]:
+            emit_json({"plan": plan, "results": [], "dry_run": dry_run})
+        elif not changes and not problems:
+            console.print("Nothing to do: the machine already matches the file.")
+        raise typer.Exit(0 if not problems else outcomes_exit(setupfile.apply_plan(engine, problems)))
+    if changes and not confirm(f"Apply {len(changes)} change(s)?"):
+        raise typer.Exit(EXIT_FAILED)
+    notify = None if STATE["json"] else (lambda m: console.print(m, markup=False))
+    outcomes = setupfile.apply_plan(engine, plan, notify)
+    if STATE["json"]:
+        emit_json({"plan": plan, "results": outcomes})
+    else:
+        for o in outcomes:
+            print_outcome(o)
+        ok = sum(1 for o in outcomes if o.ok and not o.skipped)
+        console.print(f"{ok} applied, {sum(o.blocked for o in outcomes)} blocked, {sum(not o.ok and not o.blocked for o in outcomes)} failed.")
+    raise typer.Exit(outcomes_exit(outcomes))
+
+
+@app.command()
+@handle_errors
+def export(
+    file: Optional[str] = typer.Argument(None, help="Write here (.yaml/.yml or .json); default: print to stdout."),
+    eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Limit to ecosystem(s)."),
+    versions: bool = typer.Option(True, "--versions/--no-versions", help="Record exact versions (default) or only names."),
+) -> None:
+    """Write this machine's packages as a setup file for `smartpm apply`."""
+    engine = engine_factory()
+    data = setupfile.export_machine(engine, ecos(eco), versions)
+    count = sum(len(s["packages"]) for s in data["os"].values())
+    if STATE["json"] and not file:
+        emit_json(data)
+        return
+    as_json = bool(file and file.lower().endswith(".json"))
+    text = fileformat.dump(data, as_json, header="" if as_json else setupfile.export_header())
+    if not file:
+        sys.stdout.write(text)
+        return
+    from pathlib import Path
+
+    Path(file).write_text(text, encoding="utf-8")
+    if STATE["json"]:
+        emit_json({"file": file, "packages": count})
+    else:
+        console.print(f"Wrote {count} packages to {file}.", markup=False)
+
+
+@policy_app.command("show")
+@handle_errors
+def policy_show() -> None:
+    """Show the effective policy and where it comes from."""
+    policy = engine_factory().policy
+    data = policy.describe()
+    if STATE["json"]:
+        emit_json(data)
+        return
+    if not policy.active:
+        console.print("No policy configured (set SMARTPM_POLICY, or create policy.yaml in the machine or user folder).")
+        return
+    console.print(f"Source: {policy.source}" + (" (cached copy; URL unreachable)" if policy.stale else ""), markup=False)
+    if policy.error:
+        console.print(f"[red]Unusable: {policy.error}. Every install is refused until it is fixed.[/red]")
+        return
+    for key, value in data.items():
+        if key not in ("source", "error", "stale") and value not in (None, {}, [], {"allow": None, "deny": []}):
+            console.print(f"  {key:13} {value}", markup=False)
+
+
+@app.command()
+@handle_errors
+def audit(limit: int = typer.Option(30, help="Number of events (newest last).")) -> None:
+    """Show the audit log (who changed what, on which machine, with which command)."""
+    events = read_events(limit=limit)
+    if STATE["json"]:
+        emit_json(events)
+        return
+    table = Table("When (UTC)", "User@host", "Op", "Ref", "Before", "After", "Status")
+    for e in events:
+        table.add_row(e.get("ts", "")[:19], f"{e.get('user')}@{e.get('host')}", e.get("op", ""), f"{e.get('ecosystem')}:{e.get('name')}",
+                      e.get("before") or "-", e.get("after") or "-", e.get("status", ""))
     console.print(table)
 
 

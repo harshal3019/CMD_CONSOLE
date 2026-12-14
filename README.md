@@ -15,7 +15,7 @@ so it can be undone.
 
 ## Status
 
-**Phase 3 ("direct" installer) complete.** 19 backends:
+**Phase 4 (sysadmin: setup files, policy, audit, unattended mode) complete.** 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -33,6 +33,7 @@ so it can be undone.
 | GitHub releases | live: fzf install 0.74.5 → upgrade 0.75.0 → `use` 0.74.5 → downgrade 0.74.4 → rollback → uninstall, every version SHA256-verified; jq (bare `.exe` + `sha256sum.txt`) and ripgrep (CertUtil `.sha256`) verified too |
 | Composer 2.8 | live captures (global + project) |
 | PowerShell Gallery | live: doctor, search, info, check (incl. typos), list, outdated on Windows PowerShell 5.1 / PowerShellGet 1.0.0.1 |
+| Setup files / policy / audit | live (2026-12-14): `apply` of a url + PyPI + pinned-package file installed everything (ripgrep SHA256-verified), the re-run changed nothing, a denied package and a policy version violation were blocked with exit 2 (also with `--force`), and every step landed in the audit log |
 | Microsoft Store | live: the test network breaks winget's Store certificate pinning (0x8A15005E); verified that smartpm reports *unknown* + the fix instead of a false BLOCK |
 | apt, dnf, pacman, brew, cargo, go, gem, conda, dotnet | tested against registry-API captures and documented-format fixtures (tools not installed on the test machine) |
 
@@ -47,7 +48,7 @@ python -m pytest
 smartpm doctor
 ```
 
-Requires Python 3.10+. Runtime dependencies: `typer`, `rich`, `httpx`.
+Requires Python 3.10+. Runtime dependencies: `typer`, `rich`, `httpx`, `pyyaml`.
 
 ## Package references
 
@@ -99,14 +100,20 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm use <ref>@<version>` | Switch a side-by-side app (`gh:`/`url:`) to another installed version |
 | `smartpm snapshot save\|list\|diff <name>` | Record the whole machine; compare later |
 | `smartpm recommend "<task>"` | Ranked verified options from the catalog |
+| `smartpm apply <file> [--dry-run]` | Bring the machine to a declarative setup file (YAML or JSON); shows the plan first |
+| `smartpm export [file] [-e eco] [--no-versions]` | Write this machine as a setup file (stdout without a file) |
+| `smartpm policy show` | The policy in force and where it came from |
+| `smartpm audit [--limit N]` | The latest audit-log events |
 
 `--project` / `-p` on `install`, `uninstall`, `upgrade`, `info`, `check`, `list` and `outdated`
 acts on the project in the current directory (Composer's `composer.json`, the dotnet tool
 manifest) instead of the user/machine. History records the scope, so `rollback` undoes it in the
 same place.
 
-Global options: `--json` (machine-readable output), `--yes` / `-y` (answer yes, required for
-prompts when not running in a terminal), `--version`.
+Global options: `--json` (machine-readable output; every command supports it), `--yes` / `-y`
+(answer yes, required for prompts when not running in a terminal), `--silent` / `-s` (print
+nothing; read the exit code), `--version`. Without a terminal and without `--yes`, smartpm never
+waits for input: it refuses the change and exits 1.
 
 ### Exit codes
 
@@ -114,8 +121,8 @@ prompts when not running in a terminal), `--version`.
 |---|---|
 | 0 | success |
 | 1 | failed |
-| 2 | blocked by the safety check or a pin |
-| 3 | partial (some packages succeeded, some failed) |
+| 2 | blocked by policy, the safety check or a pin (nothing else failed) |
+| 3 | partial (some packages succeeded, some failed or were blocked) |
 
 ## Direct installs: GitHub releases and URLs
 
@@ -144,6 +151,68 @@ version and its shims. Tags are shown without their prefix (`v0.75.0`, `jq-1.8.2
 Set `GITHUB_TOKEN` (or `GH_TOKEN`) to raise GitHub's API limit from 60 to 5000 requests an hour.
 The token is only sent to `api.github.com`, never with downloads. `url:` installs have no registry
 behind them, so their safety verdict is always at least CAUTION.
+
+## Setup files (`apply` / `export`)
+
+```yaml
+version: 1
+strict: [winget]            # optional: remove winget packages not listed (true = every listed ecosystem)
+packages:                   # every OS
+  - pypi:httpie
+  - gh:junegunn/fzf@0.74.5  # exact version: installs, upgrades or downgrades to it
+  - ref: npm:typescript
+    pin: true               # pin at the installed version (or `version: 5.4.5`)
+os:
+  windows:
+    packages: [winget:Git.Git, scoop:fd]
+  linux:                    # also: macos / darwin
+    packages: [apt:git]
+```
+
+`smartpm apply setup.yaml` shows a plan (install / upgrade / downgrade / pin / remove / already as
+wanted / blocked) and applies it after confirmation; `--yes` for unattended runs, `--dry-run` to only
+plan. It is idempotent: a second run reports *Nothing to do* and exits 0. Unknown keys are errors (a
+typo never silently skips a package). One failing package does not stop the rest; the exit code says
+what happened (0 / 1 / 2 / 3). A pin is skipped when its package failed to install.
+
+`smartpm export machine.yaml` writes the current machine (all ecosystems, or `-e eco`) under its OS
+section, with versions and pins, so `apply` on the same machine is a no-op.
+
+## Policy
+
+A policy file restricts what may be installed. It is enforced in the engine, so every path obeys it:
+`install`, `upgrade` (incl. `--all`), `apply`, `use`, `rollback`. `--force` overrides the safety
+check, **never the policy**.
+
+```yaml
+ecosystems:
+  allow: [winget, pypi, npm]      # omit allow = every ecosystem
+  deny: [msstore]
+packages:
+  deny: ["npm:event-stream", "*crypto*"]   # globs; without "eco:" they match every ecosystem
+  allow: ["pypi:*"]               # if present, only these may be installed
+sources:                          # where gh:/url: installs may download from (globs)
+  allow: ["github.com/junegunn/*", "github.com/burntsushi/ripgrep", "downloads.example.com/*"]
+min_verdict: ALLOW                # refuse CAUTION as well as BLOCK
+max_age_days: 730                 # last release must be newer than this
+min_age_days: 14                  # first release must be older than this (new-package quarantine)
+versions:
+  "pypi:requests": ">=2.31,<3"
+```
+
+Where smartpm looks, first match wins: `SMARTPM_POLICY` (a path or an `https://` URL; URL policies
+are cached and the cache is used when offline), then the machine policy
+(`%ProgramData%\smartpm\policy.yaml`, `/etc/smartpm/policy.yaml`), then `policy.yaml` in the smartpm
+state directory. A policy that cannot be read or has unknown keys **fails closed**: every install is
+refused until it is fixed. Unknown facts (a missing release date) do not satisfy an age rule.
+
+## Audit log
+
+Every change and every refusal is appended to `audit.jsonl` in the state directory (or
+`SMARTPM_AUDIT_LOG`), one JSON object per line: time (UTC), user, machine, smartpm version, the full
+command line, operation, package, version before and after, result, reason, scope and the policy in
+force. The file is only ever appended to and flushed to disk after each event. `smartpm audit` shows
+the latest events.
 
 ## Safety check
 
@@ -189,6 +258,10 @@ smartpm/
                     strips \r spinners, progress bars and ANSI codes.
   safety.py         Verdict logic (pure) + fact collection.
   db.py             SQLite: history, pins, snapshots (%LOCALAPPDATA%\smartpm\smartpm.db).
+  setupfile.py      Setup files: parse, plan, apply, export.
+  policy.py         Policy files: load (path/URL/machine/user), rules, fail-closed.
+  audit.py          Append-only JSONL audit log.
+  fileformat.py     YAML/JSON read and write.
   spec.py           Ref parsing + ecosystem aliases. Rejects shell metacharacters.
   recommend.py      Catalog-based ranking with explainable score breakdown.
   data/catalog.json Task -> package ids. Every id verified against its registry.
@@ -255,6 +328,6 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 1. ~~**Windows hardening**~~ (done; open item: live Chocolatey run + real fixtures).
 2. ~~**More ecosystems**~~ (done; open items: live runs where the tools are missing, `check` without the native tool installed, pins per project scope).
 3. ~~**direct backend**~~ (done; open items: removing one old side-by-side version, `.7z` assets, GitHub Enterprise hosts).
-4. **Sysadmin:** `apply`/`export` declarative setup, policy files, audit log, full unattended mode.
+4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
 5. **Smart layer:** larger catalog, cached LLM answers, `why`, duplicate detection.
 6. **Polish:** completion, self-update, PyPI + winget packaging.

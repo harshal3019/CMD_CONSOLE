@@ -29,6 +29,8 @@ class SafetyReport:
     verdict: Verdict
     reasons: list[str] = field(default_factory=list)
     facts: PackageFacts = field(default_factory=PackageFacts)
+    #: Why the organisation policy refuses this package (empty = allowed). Not overridable by --force.
+    policy: list[str] = field(default_factory=list)
 
 
 def load_popular() -> dict[str, list[str]]:

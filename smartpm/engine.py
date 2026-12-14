@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
+from smartpm.audit import AuditLog
 from smartpm.backends import Backend, Registry
 from smartpm.db import HistoryEntry, StateDB
 from smartpm.errors import BlockedError, SmartpmError
 from smartpm.models import OpResult, PackageRef, Plan, Verdict
+from smartpm.policy import Policy
 from smartpm.safety import SafetyChecker, SafetyReport
 from smartpm.versions import compare_versions
 
@@ -31,6 +33,8 @@ class ActionOutcome:
     safety: SafetyReport | None = None
     skipped: bool = False
     hint: str | None = None
+    #: Refused by policy or the safety check (exit code 2 when nothing else failed).
+    blocked: bool = False
 
 
 @dataclass
@@ -66,10 +70,32 @@ class UpgradeSummary:
 class Engine:
     """Orchestrates backends, safety, pins and history."""
 
-    def __init__(self, registry: Registry, db: StateDB, safety: SafetyChecker) -> None:
+    def __init__(self, registry: Registry, db: StateDB, safety: SafetyChecker,
+                 policy: Policy | None = None, audit: AuditLog | None = None) -> None:
         self.registry = registry
         self.db = db
         self.safety = safety
+        self.policy = policy or Policy()
+        self.audit = audit
+
+    def _history(self, op: str, backend_name: str, name: str, before: str | None, after: str | None,
+                 status: str, detail: str | None = None, scope: str = "global") -> int:
+        """Write history and the audit log together (every state change and refusal goes through here)."""
+        hid = self.db.record(op, backend_name, name, before, after, status, detail, scope=scope)
+        if self.audit is not None:
+            self.audit.write(op, backend_name, name, before, after, status, detail, scope=scope, history_id=hid,
+                             policy=self.policy.source)
+        return hid
+
+    def _policy_block(self, op: str, backend: Backend, name: str, reasons: list[str], before: str | None = None) -> None:
+        """Record and raise a policy refusal (exit 2; --force does not apply)."""
+        if not reasons:
+            return
+        self._history(op, backend.name, name, before, before, "blocked", "policy: " + "; ".join(reasons), scope=backend.scope)
+        raise BlockedError(
+            f"Blocked by policy: {backend.name}:{name}: " + " ".join(reasons),
+            hint=f"Policy: {self.policy.source}. Ask its owner to allow this package (--force does not override policy).",
+        )
 
     # ----- resolution ----------------------------------------------------
     def backend_for(self, ecosystem: str, scope: str = "global") -> Backend:
@@ -127,7 +153,11 @@ class Engine:
         """Safety-check a ref without installing."""
         backend, name = self.resolve(ref)
         self._refuse_unsupported_version(backend, name, ref)
-        return backend, name, self.safety.check(backend, name, ref.version)
+        want = backend.canonical_version(ref.version) if ref.version else None
+        early = self.policy.check_ref(backend.name, name, want)
+        report = self.safety.check(backend, name, ref.version)
+        report.policy = early + self.policy.check_report(backend.name, name, want, report)
+        return backend, name, report
 
     @staticmethod
     def _refuse_unsupported_version(backend: Backend, name: str, ref: PackageRef) -> None:
@@ -180,7 +210,7 @@ class Engine:
             # Nothing changed: not a history entry (it would hijack 'rollback').
             return ActionOutcome(backend.name, name, op, True, before, after, "Already up to date.", skipped=True)
         status = "ok" if result.ok else "failed"
-        hid = self.db.record(op, backend.name, name, before, after, status, detail or (result.message[-500:] or None), scope=backend.scope)
+        hid = self._history(op, backend.name, name, before, after, status, detail or (result.message[-500:] or None), scope=backend.scope)
         return ActionOutcome(backend.name, name, op, result.ok, before, after, result.message, hid, hint=result.hint)
 
     def install(self, ref: PackageRef, force: bool = False, safety: SafetyReport | None = None) -> ActionOutcome:
@@ -191,15 +221,18 @@ class Engine:
         """
         backend, name = self.resolve(ref)
         self._refuse_unsupported_version(backend, name, ref)
+        want = backend.canonical_version(ref.version) if ref.version else None
+        # Policy first (no network needed), then again with the registry facts.
+        self._policy_block("install", backend, name, self.policy.check_ref(backend.name, name, want))
         report = safety or self.safety.check(backend, name, ref.version)
+        self._policy_block("install", backend, name, self.policy.check_report(backend.name, name, want, report))
         if report.verdict is Verdict.BLOCK and not force:
-            self.db.record("install", backend.name, name, None, None, "blocked", "; ".join(report.reasons), scope=backend.scope)
+            self._history("install", backend.name, name, None, None, "blocked", "; ".join(report.reasons), scope=backend.scope)
             raise BlockedError(
                 f"Blocked {backend.name}:{name}: " + " ".join(report.reasons),
                 hint=f"If you are sure, re-run with --force: smartpm install {backend.name}:{name} --force",
             )
         before = backend.installed_version(name)
-        want = backend.canonical_version(ref.version) if ref.version else None
         if before is not None and want is None:
             return ActionOutcome(backend.name, name, "install", True, before, before, "Already installed.", safety=report, skipped=True)
         if before is not None and want is not None and before == want:
@@ -222,6 +255,7 @@ class Engine:
             raise SmartpmError(f"{backend.name}:{name} is not installed.", hint=f"smartpm install {backend.name}:{name}@{want}")
         if before == want:
             return ActionOutcome(backend.name, name, "use", True, before, before, f"Already using {want}.", skipped=True)
+        self._policy_block("use", backend, name, self.policy.check_ref(backend.name, name, want), before)
         self._enforce_pin(backend, name, want)
         result = backend.use(name, ref.version)
         if result is None:
@@ -247,6 +281,9 @@ class Engine:
         before = backend.installed_version(name)
         if before is None:
             raise SmartpmError(f"{backend.name}:{name} is not installed.", hint=f"Install it: smartpm install {backend.name}:{name}")
+        if self.policy.active:
+            target = backend.plan(name).to_version  # policy version rules need the target
+            self._policy_block("upgrade", backend, name, self.policy.check_ref(backend.name, name, target), before)
         return self._record("upgrade", backend, name, before, backend.upgrade(name))
 
     def upgrade_all(self, ecosystems: list[str] | None = None, notify: Notify | None = None) -> UpgradeSummary:
@@ -258,6 +295,13 @@ class Engine:
             for pkg in backend.outdated():
                 if pkg.pinned or self.db.get_pin(backend.name, pkg.name):
                     summary.outcomes.append(ActionOutcome(backend.name, pkg.name, "upgrade", True, pkg.current, pkg.current, "Pinned; skipped.", skipped=True))
+                    continue
+                denied = self.policy.check_ref(backend.name, pkg.name, pkg.latest)
+                if denied:
+                    detail = "policy: " + "; ".join(denied)
+                    self._history("upgrade", backend.name, pkg.name, pkg.current, pkg.current, "blocked", detail, scope=backend.scope)
+                    summary.outcomes.append(ActionOutcome(backend.name, pkg.name, "upgrade", False, pkg.current, pkg.current,
+                                                          "Blocked by policy: " + " ".join(denied), blocked=True))
                     continue
                 if notify:
                     notify(f"Upgrading {backend.name}:{pkg.name} {pkg.current or '?'} -> {pkg.latest or '?'}")
@@ -292,6 +336,8 @@ class Engine:
         entry = plan.entry
         backend = self.backend_for(entry.ecosystem, entry.scope)
         current = backend.installed_version(entry.name)
+        if plan.action != "uninstall":
+            self._policy_block("rollback", backend, entry.name, self.policy.check_ref(backend.name, entry.name, plan.version), current)
         if plan.action == "uninstall":
             result = backend.uninstall(entry.name)
         else:
@@ -309,7 +355,7 @@ class Engine:
             )
         self.db.set_pin(backend.name, name, version)
         native = backend.native_pin(name, version)
-        self.db.record("pin", backend.name, name, None, version, "ok", "native" if native and native.ok else "smartpm-only")
+        self._history("pin", backend.name, name, None, version, "ok", "native" if native and native.ok else "smartpm-only")
         return version, native
 
     def unpin(self, ref: PackageRef) -> bool:
@@ -324,7 +370,7 @@ class Engine:
         backend = self.registry.get(eco)
         if backend.available():
             backend.native_unpin(ref.name)
-        self.db.record("unpin", eco, ref.name, None, None, "ok")
+        self._history("unpin", eco, ref.name, None, None, "ok")
         return existed
 
     def history(self, limit: int = 50) -> list[HistoryEntry]:

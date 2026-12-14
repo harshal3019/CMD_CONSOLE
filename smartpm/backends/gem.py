@@ -73,6 +73,7 @@ def info_from_json(gem: dict, versions: list | None) -> PackageInfo:
         homepage=gem.get("homepage_uri") or gem.get("project_uri"),
         license=", ".join(gem.get("licenses") or []) or None,
         versions=[v["number"] for v in versions or [] if v.get("number") and not v.get("prerelease")] or None,
+        repository=gem.get("source_code_uri") or (gem.get("homepage_uri") if "github.com/" in (gem.get("homepage_uri") or "") else None),
     )
 
 
@@ -87,6 +88,8 @@ def facts_from_json(gem: dict, versions: list | None) -> PackageFacts:
         latest_release=dates[-1] if dates else None,
         downloads=gem.get("downloads"),
         deprecated=bool(gem.get("yanked")) or None,
+        license=" OR ".join(gem.get("licenses") or []) or None,
+        release_dates={v["number"]: v["created_at"][:10] for v in versions or [] if v.get("number") and v.get("created_at")} or None,
     )
 
 
@@ -117,6 +120,7 @@ class GemBackend(Backend):
     tool = "gem"
     kind = "library"
     osv_ecosystem = "RubyGems"
+    publishes_dates = True
 
     @property
     def install_hint(self) -> str:  # type: ignore[override]

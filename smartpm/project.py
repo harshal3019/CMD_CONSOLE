@@ -250,8 +250,11 @@ def _node_cmd(node: str | None, argv: list[str]) -> list[str]:
     return ["fnm", "exec", f"--using={node}", first, *argv[1:]]
 
 
-def build_steps(found: dict[str, Any]) -> tuple[list[Step], list[str]]:
-    """Ordered steps (tools, runtimes, deps) and notes, from :func:`detect` output."""
+def build_steps(found: dict[str, Any], node_scripts: bool = False) -> tuple[list[Step], list[str]]:
+    """Ordered steps (tools, runtimes, deps) and notes, from :func:`detect` output.
+
+    ``node_scripts`` False (the default) installs Node packages with ``--ignore-scripts``.
+    """
     steps: list[Step] = []
     notes: list[str] = []
     node = found.get("node")
@@ -284,6 +287,10 @@ def build_steps(found: dict[str, Any]) -> tuple[list[Step], list[str]]:
         else:
             argv = ["npm", "install"]
             notes.append(f"Unknown packageManager '{manager}'; using npm.")
+        if not node_scripts:
+            argv.append("--ignore-scripts")
+            notes.append("npm install scripts are not run (--ignore-scripts). If the project needs them (native modules, "
+                         "prepare hooks), run: smartpm setup --allow-scripts")
         steps.append(Step("deps:node", "deps", f"Node packages ({manager}{', ' + lock if lock else ''})", _node_cmd(node, argv),
                           ecosystem="npm", inputs=["package.json", *([lock] if lock else [])], marker="node_modules",
                           source=lock or "package.json"))
@@ -375,8 +382,12 @@ class ProjectSetup:
         _add_smartpm_bin_to_path()
 
     def plan(self) -> SetupPlan:
+        from smartpm.supply import scripts_allowed
+
         found = detect(self.path)
-        steps, notes = build_steps(found)
+        pol = self.engine.policy
+        allowed = scripts_allowed("npm", self.path.name, pol.npm_scripts, pol.allow_scripts, self.engine.allow_scripts_override)
+        steps, notes = build_steps(found, node_scripts=allowed)
         stamps = _load_stamps().get(str(self.path), {})
         tools_missing: set[str] = set()
         for step in steps:

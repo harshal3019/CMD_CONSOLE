@@ -242,7 +242,7 @@ def test_detect_node_and_python_versions(tmp_path):
     by_id = {s.id: s for s in steps}
     assert by_id["runtime:python"].command == ["uv", "python", "install", ">=3.11"]
     node_cmd = by_id["deps:node"].command
-    assert node_cmd[:3] == ["fnm", "exec", "--using=18"] and node_cmd[-3:] == ["pnpm@9.12.0", "install", "--frozen-lockfile"]
+    assert node_cmd[:3] == ["fnm", "exec", "--using=18"] and node_cmd[-4:] == ["pnpm@9.12.0", "install", "--frozen-lockfile", "--ignore-scripts"]
     assert by_id["deps:python"].command[-2:] == ["-e", "."]
     assert any("apt" in n for n in notes)
 
@@ -258,7 +258,9 @@ def test_version_files_beat_weaker_hints(tmp_path):
     cmds = {s.id: s.command for s in steps}
     assert cmds["deps:python"] == ["uv", "sync", "--frozen", "--python", "3.12"]
     npm = "npm.cmd" if sys.platform == "win32" else "npm"
-    assert cmds["deps:node"] == ["fnm", "exec", "--using=20.11.1", npm, "ci"]
+    assert cmds["deps:node"] == ["fnm", "exec", "--using=20.11.1", npm, "ci", "--ignore-scripts"]
+    allowed, _ = project.build_steps(found, node_scripts=True)
+    assert [s.command for s in allowed if s.id == "deps:node"] == [["fnm", "exec", "--using=20.11.1", npm, "ci"]]
 
 
 def test_other_ecosystems_and_empty_dir(tmp_path):
@@ -291,7 +293,7 @@ def test_setup_runs_in_order_then_is_idempotent(tmp_path, engine):
     assert all(r.ok for r in results)
     ran = [c for c in runner.calls if c[:3] != ["fnm", "exec", "--using=20"] or c[3] != "node"]
     npm = "npm.cmd" if sys.platform == "win32" else "npm"
-    assert ["fnm", "install", "20"] in ran and ["fnm", "exec", "--using=20", npm, "ci"] in ran
+    assert ["fnm", "install", "20"] in ran and ["fnm", "exec", "--using=20", npm, "ci", "--ignore-scripts"] in ran
     assert ["uv", "pip", "install", "--python", ".venv", "-r", "requirements.txt"] in ran
     assert all(c == root.resolve() for c in runner.cwds)
     assert [e.name for e in engine.db.history(limit=10)][:1] == ["deps:python"]

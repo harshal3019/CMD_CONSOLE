@@ -107,6 +107,17 @@ def confirm(question: str) -> bool:
     return typer.confirm(question, default=False)
 
 
+COOLDOWN_OPT = typer.Option(None, "--cooldown", min=0, help="Skip releases younger than N days (default 7, or the policy's cooldown_days; 0 = off).")
+SCRIPTS_OPT = typer.Option(False, "--allow-scripts", help="Let npm run install scripts (blocked by default).")
+
+
+def supply_options(engine: Engine, cooldown: int | None, allow_scripts: bool) -> Engine:
+    """Apply --cooldown / --allow-scripts to this command's engine."""
+    engine.cooldown_override = cooldown
+    engine.allow_scripts_override = allow_scripts
+    return engine
+
+
 PROJECT_OPT = typer.Option(
     False, "--project", "-p",
     help="Act on the project in the current directory (composer, dotnet tool manifest) instead of the user/machine.",
@@ -157,6 +168,8 @@ def print_outcome(o: ActionOutcome) -> None:
         if o.hint:
             console.print("      [cyan]Note:[/cyan] ", markup=True, end="")
             console.print(o.hint, markup=False)
+        for note in o.notes:
+            console.print(f"      {note}", markup=False, style="yellow")
     else:
         last = o.message.strip().splitlines()[-1] if o.message.strip() else ""
         console.print(f"[red]FAIL[/red]  {ref}  ", markup=True, end="")
@@ -320,21 +333,32 @@ def install(
     force: bool = typer.Option(False, help="Install even if the safety check says BLOCK."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan only."),
     project: bool = PROJECT_OPT,
+    cooldown: Optional[int] = COOLDOWN_OPT,
+    allow_scripts: bool = SCRIPTS_OPT,
 ) -> None:
     """Install packages: smartpm install git npm:typescript pip:requests@2.31.0"""
-    engine = engine_factory()
+    engine = supply_options(engine_factory(), cooldown, allow_scripts)
     outcomes: list[ActionOutcome] = []
     blocked = False
     for raw in refs:
         ref = ref_of(raw, project)
         backend, name, report = engine.check(ref)
         plan = backend.plan(name, ref.version)
+        if ref.version is None and plan.action == "install":
+            pick = engine.cooldown(backend, report.facts)
+            if pick.version:
+                plan = backend.plan(name, pick.version)
+            if pick.note:
+                plan.notes.append(("WARNING: " if pick.blocked else "") + pick.note)
+        script_note = engine.script_note(backend, name, report.facts)
+        if script_note:
+            plan.notes.append(script_note)
         label = f"{backend.name}:{name}"
         if not STATE["json"]:
             print_safety(label, report)
             console.print(f"  plan: {plan.action} {plan.from_version or '-'} -> {plan.to_version or 'latest'}", markup=False)
             for note in plan.notes:
-                console.print(f"  [yellow]{escape(note)}[/yellow]" if note.startswith("WARNING") else f"  gpu: {escape(note)}")
+                console.print(f"  [yellow]{escape(note)}[/yellow]" if note.startswith("WARNING") else f"  note: {escape(note)}")
         if dry_run:
             outcomes.append(ActionOutcome(backend.name, name, "install", True, plan.from_version, plan.to_version, f"dry-run: {plan.action}",
                                           safety=report, skipped=True, notes=plan.notes))
@@ -362,7 +386,7 @@ def install(
             outcomes.append(ActionOutcome(backend.name, name, "install", False, message=exc.message, safety=report,
                                           blocked=exc.exit_code == EXIT_BLOCKED))
             continue
-        outcome.notes = plan.notes
+        outcome.notes = [n for n in plan.notes if n not in outcome.notes] + outcome.notes
         outcomes.append(outcome)
         if not STATE["json"]:
             print_outcome(outcome)
@@ -400,9 +424,26 @@ def upgrade(
     all_: bool = typer.Option(False, "--all", help="Upgrade everything outdated in every ecosystem."),
     eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="With --all: limit to ecosystem(s)."),
     project: bool = PROJECT_OPT,
+    cooldown: Optional[int] = COOLDOWN_OPT,
+    allow_scripts: bool = SCRIPTS_OPT,
+    explain: bool = typer.Option(False, "--explain", help="First summarise the changelog, breaking changes and affected project files."),
 ) -> None:
     """Upgrade packages to their latest version (pins are respected)."""
-    engine = engine_factory()
+    engine = supply_options(engine_factory(), cooldown, allow_scripts)
+    explanations: list = []
+    if explain:
+        if all_ or not refs:
+            raise SmartpmError("--explain works on named packages.", hint="smartpm upgrade pip:requests --explain")
+        explanations = explain_refs(engine, [ref_of(r, project) for r in refs])
+        if not STATE["json"]:
+            for exp in explanations:
+                print_explanation(exp)
+        if not confirm("Upgrade now?"):
+            if STATE["json"]:
+                emit_json({"explanations": explanations, "results": []})
+            else:
+                console.print("Not upgraded.", markup=False)
+            raise typer.Exit(0)
     if all_ and project:
         raise SmartpmError("--all cannot be combined with --project yet.", hint="smartpm outdated --project, then smartpm upgrade --project <ref>...")
     if all_:
@@ -422,12 +463,81 @@ def upgrade(
     summary = {"upgraded": sum(1 for o in outcomes if o.ok and not o.skipped), "skipped": sum(1 for o in outcomes if o.skipped),
                "blocked": sum(1 for o in outcomes if o.blocked), "failed": sum(1 for o in outcomes if not o.ok and not o.blocked)}
     if STATE["json"]:
-        emit_json({"results": outcomes, "summary": summary})
+        emit_json({"results": outcomes, "summary": summary, **({"explanations": explanations} if explanations else {})})
     else:
         for o in outcomes:
             print_outcome(o)
         console.print(f"{summary['upgraded']} upgraded, {summary['skipped']} skipped, {summary['blocked']} blocked, {summary['failed']} failed.")
     raise typer.Exit(outcomes_exit(outcomes))
+
+
+def explain_refs(engine: Engine, refs: list) -> list:
+    """An Explanation per installed package: release notes, project usages, Claude's summary."""
+    from pathlib import Path
+
+    from smartpm import explain as explain_mod
+    from smartpm.llm import ClaudeAdvisor
+
+    advisor = ClaudeAdvisor.from_env()
+    out = []
+    for ref in refs:
+        backend, name = engine.resolve_installed(ref)
+        current = backend.installed_version(name)
+        if current is None:
+            raise SmartpmError(f"{backend.name}:{name} is not installed.", hint=f"smartpm install {backend.name}:{name}")
+        facts = backend.facts(name)
+        pick = engine.cooldown(backend, facts)
+        target = pick.version or facts.latest_version
+        if target is None:
+            raise SmartpmError(f"Could not find the latest version of {backend.name}:{name}.")
+        info = backend.info(name)
+        if not STATE["json"]:
+            console.print(f"Reading release notes for {backend.name}:{name} {current} -> {target}...", markup=False, style="dim")
+        exp = explain_mod.explain(backend.http, backend.name, name, current, target, info.repository if info else None,
+                                  Path.cwd(), advisor)
+        if advisor is None:
+            exp.error = ("No summary: Claude is not configured. Run `ant auth login` and set ANTHROPIC_AUTH_TOKEN, "
+                         "or set ANTHROPIC_API_KEY. Release notes and usages are shown as found.")
+        out.append(exp)
+    return out
+
+
+def print_explanation(exp) -> None:
+    """Human-readable --explain output."""
+    console.print(f"\n{exp.ecosystem}:{exp.name}  {exp.current} -> {exp.target}", markup=False, style="bold")
+    if exp.current == exp.target:
+        console.print("  Already the newest version (after the cooldown).", markup=False)
+        return
+    if exp.summary:
+        risk = {"low": "green", "medium": "yellow", "high": "red"}.get(exp.risk or "", "white")
+        console.print(f"  Risk: [{risk}]{exp.risk or 'unknown'}[/{risk}]" + ("  (cached)" if exp.cached else ""))
+        console.print(f"  {exp.summary}", markup=False)
+        for b in exp.breaking_changes:
+            console.print(f"  - {b['change']}", markup=False, style="yellow")
+            if b.get("action"):
+                console.print(f"    do: {b['action']}", markup=False)
+        if exp.affected_files:
+            console.print("  Files that may need changes:", markup=False)
+            for f in exp.affected_files:
+                console.print(f"    {f['path']}: {f['why']}", markup=False)
+    if exp.error:
+        console.print(f"  {exp.error}", markup=False, style="dim")
+    if not exp.summary:
+        if exp.notes:
+            lines = exp.notes.splitlines()
+            console.print(f"  Release notes ({exp.notes_source}):", markup=False)
+            for line in lines[:40]:
+                console.print(f"    {line}", markup=False)
+            if len(lines) > 40:
+                console.print(f"    ... {len(lines) - 40} more lines", markup=False, style="dim")
+        else:
+            console.print("  No release notes found for this range.", markup=False)
+        if exp.usages:
+            console.print("  Used in this project:", markup=False)
+            for u in exp.usages[:20]:
+                console.print(f"    {u.path}:{u.line}  {u.text}", markup=False)
+    elif exp.notes_source:
+        console.print(f"  Source: {exp.notes_source}", markup=False, style="dim")
 
 
 @app.command()
@@ -703,6 +813,35 @@ def hardware_cmd(advice: bool = typer.Option(True, "--advice/--no-advice", help=
             console.print(f"  {note}", markup=False, style="yellow" if pick["warning"] else None)
 
 
+@app.command("sbom")
+@handle_errors
+def sbom_cmd(
+    file: Optional[str] = typer.Argument(None, help="Write the SBOM here (default: print it)."),
+    eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Only these ecosystems."),
+    licenses: bool = typer.Option(False, "--licenses", help="Look up each package's license in its registry (slower)."),
+) -> None:
+    """Export everything installed, across all ecosystems, as a CycloneDX 1.6 JSON SBOM."""
+    from pathlib import Path
+
+    from smartpm import sbom
+
+    engine = engine_factory()
+    wanted = ecos(eco)
+    backends = [engine.backend_for(n) for n in wanted] if wanted else engine.registry.available()
+    notify = None if (STATE["json"] or not file) else (lambda m: err_console.print(m, style="dim"))
+    doc = sbom.build(backends, with_licenses=licenses, notify=notify)
+    text = json.dumps(doc, indent=2)
+    if file:
+        with open(Path(file), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text + "\n")
+        if STATE["json"]:
+            emit_json({"file": str(Path(file).resolve()), "components": len(doc["components"])})
+        else:
+            console.print(f"Wrote {len(doc['components'])} components to {file} (CycloneDX {sbom.SPEC_VERSION}).", markup=False)
+    else:
+        sys.stdout.write(text + "\n")
+
+
 COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")
 
 
@@ -829,6 +968,7 @@ def _read_setup(file: str) -> Any:
 def setup_cmd(
     path: str = typer.Argument(".", help="Project directory (default: the current one)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan only."),
+    allow_scripts: bool = SCRIPTS_OPT,
 ) -> None:
     """Get a cloned repo ready: the right Python/Node versions, then its dependencies (idempotent)."""
     from pathlib import Path
@@ -838,7 +978,7 @@ def setup_cmd(
     root = Path(path)
     if not root.is_dir():
         raise SmartpmError(f"{path} is not a directory.", "Run `smartpm setup` inside the project, or pass its folder.")
-    engine = engine_factory()
+    engine = supply_options(engine_factory(), None, allow_scripts)
     ps = project.ProjectSetup(root, engine)
     plan = ps.plan()
     if not STATE["json"]:
@@ -883,9 +1023,11 @@ def setup_cmd(
 def apply(
     file: str = typer.Argument(..., help="Setup file (YAML or JSON), local path or https URL."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan only."),
+    cooldown: Optional[int] = COOLDOWN_OPT,
+    allow_scripts: bool = SCRIPTS_OPT,
 ) -> None:
     """Bring this machine to the state a setup file describes (idempotent)."""
-    engine = engine_factory()
+    engine = supply_options(engine_factory(), cooldown, allow_scripts)
     setup = setupfile.parse_setup(_read_setup(file))
     plan = setupfile.plan_setup(engine, setup)
     changes = [p for p in plan if p.changes]

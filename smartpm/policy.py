@@ -40,9 +40,11 @@ from smartpm.fileformat import parse
 from smartpm.models import Verdict
 from smartpm.paths import data_dir
 from smartpm.spec import canonical_ecosystem
+from smartpm.supply import license_problems
 from smartpm.versions import compare_versions
 
-KNOWN_KEYS = {"version", "ecosystems", "packages", "min_verdict", "max_age_days", "min_age_days", "versions", "sources", "description"}
+KNOWN_KEYS = {"version", "ecosystems", "packages", "min_verdict", "max_age_days", "min_age_days", "versions", "sources", "description",
+              "cooldown_days", "licenses", "npm_scripts"}
 CONSTRAINT_RE = re.compile(r"^\s*(==|!=|>=|<=|>|<|=)?\s*([A-Za-z0-9][A-Za-z0-9._+\-~:]*)\s*$")
 VERDICT_RANK = {Verdict.ALLOW: 0, Verdict.CAUTION: 1, Verdict.BLOCK: 2}
 
@@ -64,6 +66,13 @@ class Policy:
     #: Download origins for direct installs, as globs on "github.com/owner/repo" or "host/path".
     allow_sources: list[str] | None = None
     deny_sources: list[str] = field(default_factory=list)
+    #: Skip releases younger than this many days (None = smartpm's default, 7).
+    cooldown_days: int | None = None
+    allow_licenses: list[str] | None = None
+    deny_licenses: list[str] = field(default_factory=list)
+    unknown_license: str = "allow"  # allow | block
+    npm_scripts: str = "block"  # block | allow
+    allow_scripts: list[str] = field(default_factory=list)
     error: str | None = None
     stale: bool = False  # URL unreachable; using the cached copy
 
@@ -128,6 +137,7 @@ class Policy:
         target = version or facts.latest_version
         if target and not version:
             reasons += self.check_version(ecosystem, name, target)
+        reasons += license_problems(facts.license, self.allow_licenses, self.deny_licenses, self.unknown_license)
         return reasons
 
     def describe(self) -> dict[str, Any]:
@@ -139,6 +149,9 @@ class Policy:
             "min_verdict": self.min_verdict.value if self.min_verdict else None, "max_age_days": self.max_age_days,
             "min_age_days": self.min_age_days, "versions": self.versions,
             "sources": {"allow": self.allow_sources, "deny": self.deny_sources},
+            "cooldown_days": self.cooldown_days,
+            "licenses": {"allow": self.allow_licenses, "deny": self.deny_licenses, "unknown": self.unknown_license},
+            "npm_scripts": {"default": self.npm_scripts, "allow": self.allow_scripts},
         }
 
 
@@ -221,7 +234,7 @@ def from_data(data: Any, source: str) -> Policy:
             p.min_verdict = Verdict(str(data["min_verdict"]).upper())
         except ValueError:
             raise SmartpmError(f"Policy {source}: min_verdict must be ALLOW, CAUTION or BLOCK.") from None
-    for key in ("max_age_days", "min_age_days"):
+    for key in ("max_age_days", "min_age_days", "cooldown_days"):
         if data.get(key) is not None:
             if not isinstance(data[key], int) or data[key] < 0:
                 raise SmartpmError(f"Policy {source}: {key} must be a whole number of days.")
@@ -232,6 +245,22 @@ def from_data(data: Any, source: str) -> Policy:
     if src.get("allow") is not None:
         p.allow_sources = [str(x) for x in _list(src["allow"], "sources.allow")]
     p.deny_sources = [str(x) for x in _list(src.get("deny") or [], "sources.deny")]
+    lic = data.get("licenses") or {}
+    if not isinstance(lic, dict) or set(lic) - {"allow", "deny", "unknown"}:
+        raise SmartpmError(f"Policy {source}: 'licenses' takes 'allow' and 'deny' lists and 'unknown: allow|block'.")
+    if lic.get("allow") is not None:
+        p.allow_licenses = [str(x) for x in _list(lic["allow"], "licenses.allow")]
+    p.deny_licenses = [str(x) for x in _list(lic.get("deny") or [], "licenses.deny")]
+    if str(lic.get("unknown", "allow")).lower() not in ("allow", "block"):
+        raise SmartpmError(f"Policy {source}: licenses.unknown must be 'allow' or 'block'.")
+    p.unknown_license = str(lic.get("unknown", "allow")).lower()
+    scripts = data.get("npm_scripts", "block")
+    if isinstance(scripts, str):
+        scripts = {"default": scripts}
+    if not isinstance(scripts, dict) or set(scripts) - {"default", "allow"} or str(scripts.get("default", "block")).lower() not in ("allow", "block"):
+        raise SmartpmError(f"Policy {source}: npm_scripts is 'block', 'allow', or {{default: block, allow: [npm:esbuild]}}.")
+    p.npm_scripts = str(scripts.get("default", "block")).lower()
+    p.allow_scripts = [str(x) for x in _list(scripts.get("allow") or [], "npm_scripts.allow")]
     versions = data.get("versions") or {}
     if not isinstance(versions, dict):
         raise SmartpmError(f"Policy {source}: 'versions' maps package patterns to constraints.")

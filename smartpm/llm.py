@@ -165,30 +165,37 @@ class ClaudeAdvisor:
         return answer
 
 
-def parse_response(res: HttpResult, model: str) -> Answer:
-    """Turn a Messages API reply into an Answer; every failure becomes ``error`` with the fix."""
+def reply_json(res: HttpResult, offline: str = "Catalog results only.") -> tuple[Any, str | None, str | None]:
+    """(parsed JSON answer, error with the fix, model that answered) from a Messages API reply."""
     if res.status is None:
-        return Answer(model=model, error="Could not reach the Claude API (network error). Catalog results only.")
+        return None, f"Could not reach the Claude API (network error). {offline}".strip(), None
     if res.status in (401, 403):
-        return Answer(model=model, error=(
-            "The Claude API rejected the credentials. Fix: set a valid key: $env:ANTHROPIC_API_KEY = '<key>' "
-            "(export ANTHROPIC_API_KEY=... on Linux/macOS), or turn the LLM off: SMARTPM_LLM=off"))
+        return None, ("The Claude API rejected the credentials. Fix: set a valid key: $env:ANTHROPIC_API_KEY = '<key>' "
+                      "(export ANTHROPIC_API_KEY=... on Linux/macOS), or turn the LLM off: SMARTPM_LLM=off"), None
     if res.status == 429:
-        return Answer(model=model, error="Claude API rate limit reached. Try again in a minute.")
+        return None, "Claude API rate limit reached. Try again in a minute.", None
     if not res.ok or not isinstance(res.data, dict):
         detail = res.data.get("error", {}).get("message") if isinstance(res.data, dict) else None
-        return Answer(model=model, error=f"Claude API error {res.status}" + (f": {detail}" if detail else "."))
+        return None, f"Claude API error {res.status}" + (f": {detail}" if detail else "."), None
     data = res.data
     stop = data.get("stop_reason")
     if stop == "refusal":
-        return Answer(model=model, error="Claude declined to answer this request.")
+        return None, "Claude declined to answer this request.", None
     if stop == "max_tokens":
-        return Answer(model=model, error="Claude's answer was cut off (max_tokens). Try a shorter task description.")
+        return None, "Claude's answer was cut off (max_tokens).", None
     text = next((b.get("text", "") for b in data.get("content", []) if isinstance(b, dict) and b.get("type") == "text"), "")
     try:
-        parsed = json.loads(text)
+        return json.loads(text), None, data.get("model")
     except ValueError:
-        return Answer(model=model, error="Claude's answer was not valid JSON.")
+        return None, "Claude's answer was not valid JSON.", None
+
+
+def parse_response(res: HttpResult, model: str) -> Answer:
+    """Turn a Messages API reply into an Answer; every failure becomes ``error`` with the fix."""
+    parsed, error, answered = reply_json(res)
+    if error:
+        return Answer(model=model, error=error.replace("(max_tokens).", "(max_tokens). Try a shorter task description."))
+    data = {"model": answered}
     out: list[Suggestion] = []
     for c in parsed.get("candidates", []) if isinstance(parsed, dict) else []:
         if isinstance(c, dict) and all(isinstance(c.get(k), str) and c.get(k).strip() for k in ("ecosystem", "id", "why")):

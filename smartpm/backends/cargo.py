@@ -80,6 +80,7 @@ def info_from_json(data: dict) -> PackageInfo:
         license=versions[0].get("license") if versions else None,
         publisher=(versions[0].get("published_by") or {}).get("login") if versions else None,
         versions=[v["num"] for v in versions if v.get("num")] or None,
+        repository=crate.get("repository"),
     )
 
 
@@ -95,6 +96,9 @@ def facts_from_json(data: dict) -> PackageFacts:
         latest_release=(crate.get("updated_at") or "")[:10] or None,
         downloads=crate.get("recent_downloads", crate.get("downloads")),
         deprecated=None,
+        license=info.license,
+        release_dates={v["num"]: v["created_at"][:10] for v in data.get("versions") or []
+                       if v.get("num") and v.get("created_at") and not v.get("yanked")} or None,
     )
 
 
@@ -106,6 +110,7 @@ class CargoBackend(Backend):
     tool = "cargo"
     kind = "library"
     osv_ecosystem = "crates.io"
+    publishes_dates = True
 
     @property
     def install_hint(self) -> str:  # type: ignore[override]

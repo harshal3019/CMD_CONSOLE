@@ -56,6 +56,35 @@ def parse_search_json(data: dict) -> list[SearchResult]:
     return out
 
 
+def repository_url(doc: dict) -> str | None:
+    """``git+https://github.com/a/b.git`` / ``{"url": ...}`` / ``github:a/b`` -> https URL."""
+    repo = doc.get("repository")
+    url = repo.get("url") if isinstance(repo, dict) else repo if isinstance(repo, str) else None
+    if not url:
+        return None
+    url = url.strip()
+    if url.startswith("github:") or (url.count("/") == 1 and ":" not in url):
+        url = "https://github.com/" + url.split(":", 1)[-1]
+    url = url.removeprefix("git+").replace("git://", "https://").replace("ssh://git@", "https://").replace("git@github.com:", "https://github.com/")
+    return url.removesuffix(".git")
+
+
+INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
+
+
+def has_install_scripts(meta: dict) -> bool:
+    """Does this version run code at install time (lifecycle scripts or a node-gyp build)?"""
+    scripts = meta.get("scripts") if isinstance(meta.get("scripts"), dict) else {}
+    return bool(meta.get("hasInstallScript") or meta.get("gypfile") or any(k in scripts for k in INSTALL_SCRIPTS))
+
+
+def npm_license(meta: dict) -> str | None:
+    lic = meta.get("license")
+    if isinstance(lic, dict):
+        lic = lic.get("type")
+    return lic if isinstance(lic, str) and lic else None
+
+
 def info_from_doc(doc: dict) -> PackageInfo:
     """Build PackageInfo from a registry packument."""
     latest = (doc.get("dist-tags") or {}).get("latest")
@@ -67,8 +96,9 @@ def info_from_doc(doc: dict) -> PackageInfo:
         publisher=(maint[0].get("name") if maint and isinstance(maint[0], dict) else None),
         description=doc.get("description") or None,
         homepage=doc.get("homepage") or None,
-        license=doc.get("license") if isinstance(doc.get("license"), str) else None,
+        license=npm_license(doc),
         versions=list((doc.get("versions") or {}).keys()) or None,
+        repository=repository_url(doc),
     )
 
 
@@ -86,6 +116,9 @@ def facts_from_doc(doc: dict, downloads: int | None) -> PackageFacts:
         latest_release=(times.get(latest) or times.get("modified") or "")[:10] or None,
         downloads=downloads,
         deprecated=bool(latest_meta.get("deprecated")) if latest_meta else None,
+        license=npm_license(latest_meta) or info.license,
+        release_dates={v: str(t)[:10] for v, t in times.items() if v not in ("created", "modified") and v in (doc.get("versions") or {})} or None,
+        install_scripts=has_install_scripts(latest_meta) if latest_meta else None,
     )
 
 
@@ -118,6 +151,7 @@ class NpmBackend(Backend):
     tool = "npm"
     kind = "library"
     osv_ecosystem = "npm"
+    publishes_dates = True
     install_hint = "winget install OpenJS.NodeJS.LTS"
 
     def _doc(self, name: str):
@@ -151,11 +185,15 @@ class NpmBackend(Backend):
         # npm outdated exits 1 when anything is outdated; parse stdout regardless.
         return parse_outdated(self.run(["outdated", "-g", "--json"], timeout=300).stdout)
 
+    def _scripts(self) -> list[str]:
+        """Install scripts run arbitrary code: off unless the engine allowed them for this package."""
+        return [] if self.allow_scripts else ["--ignore-scripts"]
+
     def install(self, name: str, version: str | None = None) -> OpResult:
-        return self.op_result(self.run(["install", "-g", f"{name}@{version}" if version else name]))
+        return self.op_result(self.run(["install", "-g", f"{name}@{version}" if version else name, *self._scripts()]))
 
     def uninstall(self, name: str) -> OpResult:
         return self.op_result(self.run(["uninstall", "-g", name]))
 
     def upgrade(self, name: str) -> OpResult:
-        return self.op_result(self.run(["install", "-g", f"{name}@latest"]))
+        return self.op_result(self.run(["install", "-g", f"{name}@latest", *self._scripts()]))

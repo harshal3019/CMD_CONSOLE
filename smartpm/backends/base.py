@@ -72,6 +72,11 @@ class Backend(ABC):
         self.http = http or Http()
         self.scope = scope
 
+    #: The registry publishes a date per version (the update cooldown applies).
+    publishes_dates = False
+    #: Set by the engine per action: may this package run install scripts (npm)?
+    allow_scripts = False
+
     def _hardware(self) -> "hardware.Hardware":
         """This machine's GPUs, detected once per backend and only when a package needs them."""
         if getattr(self, "_hw", None) is None:

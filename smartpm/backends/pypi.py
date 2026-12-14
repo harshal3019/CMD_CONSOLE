@@ -44,6 +44,50 @@ def parse_pip_list(text: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+#: Trove classifier tail -> SPDX id, for packages that state their license only as a classifier.
+CLASSIFIER_SPDX = {
+    "MIT License": "MIT", "BSD License": "BSD-3-Clause", "Apache Software License": "Apache-2.0", "ISC License (ISCL)": "ISC",
+    "GNU General Public License v2 (GPLv2)": "GPL-2.0", "GNU General Public License v3 (GPLv3)": "GPL-3.0",
+    "GNU General Public License v2 or later (GPLv2+)": "GPL-2.0-or-later", "GNU General Public License v3 or later (GPLv3+)": "GPL-3.0-or-later",
+    "GNU Lesser General Public License v2 (LGPLv2)": "LGPL-2.0", "GNU Lesser General Public License v3 (LGPLv3)": "LGPL-3.0",
+    "GNU Lesser General Public License v2 or later (LGPLv2+)": "LGPL-2.0-or-later",
+    "GNU Lesser General Public License v3 or later (LGPLv3+)": "LGPL-3.0-or-later",
+    "GNU Affero General Public License v3": "AGPL-3.0", "GNU Affero General Public License v3 or later (AGPLv3+)": "AGPL-3.0-or-later",
+    "Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0", "The Unlicense (Unlicense)": "Unlicense", "Python Software Foundation License": "PSF-2.0",
+}
+REPO_KEYS = ("source", "source code", "repository", "code", "github", "homepage", "home")
+
+
+def pypi_license(info: dict) -> str | None:
+    """SPDX expression (PEP 639), else the license classifiers, else a short license field."""
+    if info.get("license_expression"):
+        return str(info["license_expression"])
+    found = [CLASSIFIER_SPDX.get(c.rsplit(" :: ", 1)[-1], c.rsplit(" :: ", 1)[-1])
+             for c in info.get("classifiers") or [] if c.startswith("License :: ") and c.count("::") >= 2]
+    if found:
+        return " OR ".join(dict.fromkeys(found))
+    text = (info.get("license") or "").strip()
+    return text if text and len(text) <= 60 and "\n" not in text else None
+
+
+def pypi_repository(info: dict) -> str | None:
+    urls = {str(k).lower(): v for k, v in (info.get("project_urls") or {}).items() if isinstance(v, str)}
+    for key in REPO_KEYS:
+        if "github.com/" in urls.get(key, "") or "gitlab.com/" in urls.get(key, ""):
+            return urls[key]
+    return next((v for v in urls.values() if "github.com/" in v), None)
+
+
+def release_dates(data: dict) -> dict[str, str]:
+    """version -> first upload date, ignoring versions whose files are all yanked."""
+    out = {}
+    for version, files in (data.get("releases") or {}).items():
+        dates = [f["upload_time_iso_8601"][:10] for f in files or [] if f.get("upload_time_iso_8601") and not f.get("yanked")]
+        if dates:
+            out[version] = min(dates)
+    return out
+
+
 def info_from_json(data: dict) -> PackageInfo:
     """Build PackageInfo from a PyPI JSON API document."""
     info = data.get("info") or {}
@@ -55,8 +99,9 @@ def info_from_json(data: dict) -> PackageInfo:
         publisher=info.get("author") or info.get("maintainer") or None,
         description=info.get("summary") or None,
         homepage=info.get("home_page") or urls.get("Homepage") or urls.get("Source") or None,
-        license=(info.get("license") or "").splitlines()[0][:80] if info.get("license") else None,
+        license=pypi_license(info),
         versions=list((data.get("releases") or {}).keys()) or None,
+        repository=pypi_repository(info),
     )
 
 
@@ -78,6 +123,8 @@ def facts_from_json(data: dict) -> PackageFacts:
         latest_release=max(dates) if dates else None,
         vulnerabilities=vulns,
         deprecated=bool(info.get("yanked")) or None,
+        license=pypi_license(info),
+        release_dates=release_dates(data),
     )
 
 
@@ -97,6 +144,7 @@ class PypiBackend(Backend):
     tool = "python"
     kind = "library"
     osv_ecosystem = "PyPI"
+    publishes_dates = True
     install_hint = "winget install Python.Python.3.12  (or https://www.python.org/downloads/)"
 
     def _python(self) -> str | None:

@@ -61,6 +61,8 @@ class PackageInfo:
     license: str | None = None
     versions: list[str] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Source repository URL (used to find release notes), if the registry names one.
+    repository: str | None = None
 
 
 @dataclass
@@ -97,6 +99,12 @@ class PackageFacts:
     downloads: int | None = None
     vulnerabilities: list[str] | None = None  # advisory ids; [] = checked, none found
     deprecated: bool | None = None
+    #: License of the latest version as the registry states it (SPDX where the registry uses it).
+    license: str | None = None
+    #: version -> ISO date it was published (drives the update cooldown); None = unknown.
+    release_dates: dict[str, str] | None = None
+    #: The latest version runs install scripts (npm preinstall/install/postinstall); None = unknown.
+    install_scripts: bool | None = None
 
 
 @dataclass

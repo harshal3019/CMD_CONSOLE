@@ -12,6 +12,7 @@ from smartpm.errors import BlockedError, SmartpmError
 from smartpm.models import OpResult, PackageRef, Plan, Verdict
 from smartpm.policy import Policy
 from smartpm.safety import SafetyChecker, SafetyReport
+from smartpm.supply import DEFAULT_COOLDOWN_DAYS, CooldownPick, cooldown_pick, scripts_allowed
 from smartpm.versions import compare_versions
 
 #: Called with (backend_name, message) for progress output.
@@ -79,6 +80,36 @@ class Engine:
         self.safety = safety
         self.policy = policy or Policy()
         self.audit = audit
+        #: --cooldown N (None = the policy's cooldown_days, else 7).
+        self.cooldown_override: int | None = None
+        #: --allow-scripts: let npm run install scripts for this command.
+        self.allow_scripts_override = False
+
+    # ----- supply-chain settings ----------------------------------------------------
+    @property
+    def cooldown_days(self) -> int:
+        if self.cooldown_override is not None:
+            return self.cooldown_override
+        return self.policy.cooldown_days if self.policy.cooldown_days is not None else DEFAULT_COOLDOWN_DAYS
+
+    def cooldown(self, backend: Backend, facts) -> CooldownPick:
+        """The cooldown's decision for "the latest version" (registries with per-version dates only)."""
+        if not backend.publishes_dates:
+            return CooldownPick()
+        return cooldown_pick(facts, self.cooldown_days)
+
+    def scripts_allowed(self, backend: Backend, name: str) -> bool:
+        return scripts_allowed(backend.name, name, self.policy.npm_scripts, self.policy.allow_scripts, self.allow_scripts_override)
+
+    def _prepare(self, backend: Backend, name: str) -> None:
+        """Per-package switches the backend reads while acting (npm install scripts)."""
+        backend.allow_scripts = self.scripts_allowed(backend, name)
+
+    def script_note(self, backend: Backend, name: str, facts) -> str | None:
+        if backend.name == "npm" and facts is not None and facts.install_scripts and not self.scripts_allowed(backend, name):
+            return (f"{name} declares install scripts; smartpm installs it with --ignore-scripts. If it does not work, "
+                    f"reinstall with: smartpm install npm:{name} --allow-scripts")
+        return None
 
     def _history(self, op: str, backend_name: str, name: str, before: str | None, after: str | None,
                  status: str, detail: str | None = None, scope: str = "global") -> int:
@@ -246,9 +277,24 @@ class Engine:
             return ActionOutcome(backend.name, name, "install", True, before, before, f"{want} is already installed.", safety=report, skipped=True)
         if before is not None:
             self._enforce_pin(backend, name, want)
-        result = backend.install(name, ref.version)
+        notes: list[str] = []
+        version = ref.version
+        if version is None:  # "the latest": the update cooldown may pick an older, settled release
+            pick = self.cooldown(backend, report.facts)
+            if pick.blocked:
+                self._history("install", backend.name, name, None, None, "blocked", pick.note, scope=backend.scope)
+                raise BlockedError(f"Blocked {backend.name}:{name}: {pick.note}",
+                                   hint=f"Install it anyway: smartpm install {backend.name}:{name} --cooldown 0")
+            if pick.version:
+                version, want = pick.version, backend.canonical_version(pick.version)
+                self._policy_block("install", backend, name, self.policy.check_ref(backend.name, name, want))
+                notes.append(pick.note)  # type: ignore[arg-type]
+        self._prepare(backend, name)
+        result = backend.install(name, version)
         outcome = self._record("install", backend, name, before, result, expected=want)
         outcome.safety = report
+        note = self.script_note(backend, name, report.facts)
+        outcome.notes = notes + ([note] if note else [])
         return outcome
 
     def use(self, ref: PackageRef) -> ActionOutcome:
@@ -291,6 +337,24 @@ class Engine:
         if self.policy.active:
             target = backend.plan(name).to_version  # policy version rules need the target
             self._policy_block("upgrade", backend, name, self.policy.check_ref(backend.name, name, target), before)
+        return self._upgrade_one(backend, name, before)
+
+    def _upgrade_one(self, backend: Backend, name: str, before: str | None) -> ActionOutcome:
+        """Upgrade to the latest release, or to the newest one past the cooldown."""
+        self._prepare(backend, name)
+        if backend.publishes_dates and self.cooldown_days > 0:
+            facts = backend.facts(name)
+            pick = self.cooldown(backend, facts)
+            if pick.blocked or (pick.version and before and compare_versions(pick.version, before) <= 0):
+                return ActionOutcome(backend.name, name, "upgrade", True, before, before, skipped=True, message=(
+                    f"Skipped: {facts.latest_version} is younger than the {self.cooldown_days}-day update cooldown. "
+                    "Upgrade anyway with --cooldown 0."))
+            if pick.version:
+                want = backend.canonical_version(pick.version)
+                self._policy_block("upgrade", backend, name, self.policy.check_ref(backend.name, name, want), before)
+                outcome = self._record("upgrade", backend, name, before, backend.install(name, pick.version), expected=want)
+                outcome.notes = [pick.note]  # type: ignore[list-item]
+                return outcome
         return self._record("upgrade", backend, name, before, backend.upgrade(name))
 
     def upgrade_all(self, ecosystems: list[str] | None = None, notify: Notify | None = None) -> UpgradeSummary:
@@ -312,7 +376,7 @@ class Engine:
                     continue
                 if notify:
                     notify(f"Upgrading {backend.name}:{pkg.name} {pkg.current or '?'} -> {pkg.latest or '?'}")
-                summary.outcomes.append(self._record("upgrade", backend, pkg.name, pkg.current, backend.upgrade(pkg.name)))
+                summary.outcomes.append(self._upgrade_one(backend, pkg.name, pkg.current))
         return summary
 
     def plan_rollback(self, entry_id: int | None = None) -> RollbackPlan:

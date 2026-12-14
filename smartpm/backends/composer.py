@@ -94,6 +94,7 @@ def info_from_package(pkg: dict) -> PackageInfo:
         homepage=latest.get("homepage") or pkg.get("repository") or None,
         license=", ".join(licenses) if licenses else None,
         versions=versions or None,
+        repository=pkg.get("repository") or None,
     )
 
 
@@ -111,6 +112,9 @@ def facts_from_package(pkg: dict) -> PackageFacts:
         latest_release=latest_time or None,
         downloads=monthly // 4 if isinstance(monthly, int) else None,
         deprecated=bool(pkg.get("abandoned")) or None,
+        # Composer license arrays mean "any of these" (disjunctive).
+        license=" OR ".join(versions.get(stable[0], {}).get("license") or []) or None if stable else None,
+        release_dates={v: str(m.get("time"))[:10] for v, m in versions.items() if isinstance(m, dict) and m.get("time")} or None,
     )
 
 
@@ -136,6 +140,7 @@ class ComposerBackend(Backend):
     kind = "library"
     scopes = ("global", "project")
     osv_ecosystem = "Packagist"
+    publishes_dates = True
     install_hint = "scoop install php composer   (or https://getcomposer.org/download/)"
 
     def fallback_locations(self) -> list[str]:

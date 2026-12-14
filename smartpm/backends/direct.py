@@ -365,6 +365,7 @@ class GithubBackend(DirectBackend):
             versions=versions or None,
             extra={"tag": latest.get("tag_name") if latest else None, "archived": repo.get("archived"),
                    "stars": repo.get("stargazers_count")},
+            repository=repo.get("html_url"),
         )
 
     def facts(self, name: str) -> PackageFacts:
@@ -385,6 +386,7 @@ class GithubBackend(DirectBackend):
             latest_release=((latest or {}).get("published_at") or "")[:10] or None,
             downloads=downloads,
             deprecated=bool(repo.get("archived")),
+            license=(repo.get("license") or {}).get("spdx_id") if isinstance(repo.get("license"), dict) else None,
         )
 
     def software_key(self, name: str) -> str | None:

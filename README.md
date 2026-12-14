@@ -19,7 +19,7 @@ so it can be undone.
 
 ## Status
 
-**Phases 1-6 complete; Phase 7 (differentiators) in progress**: batch A (`setup`, hardware-aware installs) done. 19 backends:
+**Phases 1-6 complete; Phase 7 (differentiators) in progress**: batches A (`setup`, hardware-aware installs) and B (supply-chain safety, SBOM, `upgrade --explain`) done. 19 backends:
 
 | Kind | Backends |
 |---|---|
@@ -119,9 +119,11 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm search <q> [-e eco]` | Search all available ecosystems |
 | `smartpm info <ref>` | Registry details, installed version, available versions |
 | `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK) |
-| `smartpm install <ref>... [--dry-run] [--force]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
+| `smartpm install <ref>... [--dry-run] [--force] [--cooldown N] [--allow-scripts]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
 | `smartpm uninstall <ref>...` | Remove |
-| `smartpm upgrade <ref>... \| --all [-e eco]` | Upgrade; pinned packages are skipped |
+| `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N]` | Upgrade; pinned packages are skipped |
+| `smartpm upgrade <ref>... --explain` | Release notes, breaking changes and affected project files (Claude summary when configured), then asks before upgrading |
+| `smartpm sbom [file] [-e eco] [--licenses]` | Everything installed, all ecosystems, as a CycloneDX 1.6 JSON SBOM |
 | `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
 | `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
 | `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
@@ -315,6 +317,14 @@ max_age_days: 730                 # last release must be newer than this
 min_age_days: 14                  # first release must be older than this (new-package quarantine)
 versions:
   "pypi:requests": ">=2.31,<3"
+cooldown_days: 7                  # skip releases younger than this (default 7; 0 = off)
+licenses:
+  deny: ["GPL-*", "AGPL-*"]       # SPDX globs; "MIT OR GPL-3.0" passes (usable under MIT)
+  allow: ["MIT", "Apache-2.0", "BSD-*", "ISC"]   # if present, only these
+  unknown: allow                  # or block: refuse packages whose license is unknown
+npm_scripts:
+  default: block                  # npm installs use --ignore-scripts (the default)
+  allow: ["npm:esbuild", "@swc/*"]
 ```
 
 Where smartpm looks, first match wins: `SMARTPM_POLICY` (a path or an `https://` URL; URL policies
@@ -322,6 +332,57 @@ are cached and the cache is used when offline), then the machine policy
 (`%ProgramData%\smartpm\policy.yaml`, `/etc/smartpm/policy.yaml`), then `policy.yaml` in the smartpm
 state directory. A policy that cannot be read or has unknown keys **fails closed**: every install is
 refused until it is fixed. Unknown facts (a missing release date) do not satisfy an age rule.
+
+## Supply-chain safety
+
+**Update cooldown.** Most malicious releases are found and pulled within days, so smartpm does not take
+a release younger than **7 days** when you install or upgrade to "the latest": it installs the newest
+release that is old enough and says so (`Cooldown: 1.44.23 was published 4 day(s) ago ...; using
+1.44.20 instead`). An upgrade with nothing old enough is skipped; a package whose every release is too
+new is blocked (exit 2). An explicit `name@version` is never changed. `--cooldown N` (0 = off) on
+`install`, `upgrade` and `apply`, or `cooldown_days` in the policy, changes the window. It applies
+where the registry publishes a date per version: PyPI, npm, crates.io, RubyGems, Packagist; for other
+managers the age is unknown and nothing changes. Prereleases are never chosen as the fallback.
+
+**npm install scripts.** `preinstall` / `install` / `postinstall` scripts (and node-gyp builds) run
+arbitrary code at install time, so smartpm installs npm packages with `--ignore-scripts` (also in
+`smartpm setup`). The plan says when a package declares install scripts. Allow them for one command
+with `--allow-scripts`, or permanently per package in the policy (`npm_scripts.allow`).
+
+**License policy.** `licenses.deny` / `licenses.allow` in the policy are checked against the license
+the registry states (SPDX expressions from PyPI's `License-Expression` and classifiers, npm, crates.io,
+RubyGems, Packagist, GitHub). `A OR B` passes when either side passes, `A AND B` needs both. A denied
+license blocks the install like any policy rule (exit 2, `--force` does not override it); an unknown
+license is allowed unless `licenses.unknown: block`.
+
+## SBOM (`smartpm sbom`)
+
+`smartpm sbom machine.cdx.json` writes everything installed, across every available manager (or
+`-e eco`), as a CycloneDX 1.6 JSON document; without a file it prints to stdout. Each component has a
+package URL in its registry's type (`pkg:pypi`, `pkg:npm`, `pkg:cargo`, `pkg:golang`, `pkg:nuget`,
+`pkg:composer`, `pkg:github`, `pkg:deb/<distro>`, `pkg:rpm`, `pkg:alpm`); winget, Scoop, Chocolatey,
+the Store and Homebrew use `pkg:generic/...?manager=<name>`. `--licenses` adds each package's license
+(one registry lookup per package). A manager that fails to list its packages is recorded under
+`metadata.properties` (`smartpm:error`) instead of stopping the export. Live check: the SBOM of the test
+machine (278 components) validates against the official CycloneDX 1.6 schema.
+
+## Upgrade explanations (`upgrade --explain`)
+
+`smartpm upgrade pip:boto3 --explain` shows, before anything changes:
+
+1. the release notes between the installed and the new version: GitHub releases of the package's
+   repository (from its registry metadata), else the matching section of its `CHANGELOG`/`CHANGES`/
+   `HISTORY` file;
+2. where the project in the current directory uses the package (import/require lines and manifest
+   entries; `node_modules`, `.venv`, `vendor`, build output are skipped);
+3. with Claude configured (`ant auth login` + `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY`): a summary,
+   each breaking change with what to do, the files that may be affected, and a risk level
+   (low / medium / high). File names Claude did not get from smartpm are dropped. Answers are cached
+   for 30 days.
+
+Only the release notes, the version numbers and the matching lines (path, line number, the line) are
+sent to Claude, never whole files. Then it asks `Upgrade now?` (`--yes` to go ahead; no answer = no
+upgrade, exit 0). The target respects the cooldown. `--json` puts the explanations next to the results.
 
 ## Audit log
 
@@ -474,4 +535,4 @@ CI (`.github/workflows/ci.yml`) runs the suite on windows-latest and ubuntu-late
 4. ~~**Sysadmin**~~ (done; open items: MCP server enforcement arrives with the MCP server, signed policy files).
 5. ~~**Smart layer**~~ (done; open items: live Claude run with a real key, `why` for winget/conda/PowerShell Gallery, recursive dependents).
 6. ~~**Polish**~~ (done; open items: first tagged release, PyPI publisher setup and winget submission by the maintainer, arm64 exe, code-signing the exe).
-7. **Differentiators**: A ~~`setup`, hardware-aware installs~~ (done; open items: live NVIDIA/ROCm runs, Intel XPU builds opt-in); B supply-chain safety (cooldown, npm install scripts, license policy, SBOM) and `upgrade --explain`; C offline bundles, `clean`, `serve`.
+7. **Differentiators**: A ~~`setup`, hardware-aware installs~~ (done; open items: live NVIDIA/ROCm runs, Intel XPU builds opt-in); B ~~supply-chain safety (cooldown, npm install scripts, license policy, SBOM) and `upgrade --explain`~~ (done; open items: live Claude run, cooldown for GitHub releases and OS managers, licenses for winget/Scoop/apt); C offline bundles, `clean`, `serve`.

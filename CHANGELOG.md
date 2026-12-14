@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.3 - 2026-12-14
 
 ### Added
 - Missing package managers are installed first, on request: `smartpm install npm:typescript` on a

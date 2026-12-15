@@ -333,22 +333,19 @@ class Api:
         return {"ecosystem": backend.name, "packages": to_json(pkgs)}
 
     def search(self, body: dict[str, Any]) -> dict[str, Any]:
+        from smartpm import find
+
         q = _str(body, "query")
         eco = body.get("ecosystem")
         try:
             limit = max(1, min(50, int(body.get("limit") or 10)))
         except (TypeError, ValueError):
             raise ApiError(400, "limit must be a number.") from None
-        engine = self.engine_factory()
-        results, warnings = [], []
-        for b in engine.registry.available():
-            if eco and b.name != eco:
-                continue
-            try:
-                results.extend(b.search(q, limit))
-            except Exception as exc:  # one broken manager must not hide the others
-                warnings.append(f"{b.name}: search failed ({exc})")
-        return {"query": q, "results": to_json(results), "warnings": warnings}
+        result = find.find(self.engine_factory(), q, [eco] if eco else None, limit, top=50)
+        results = [{"ecosystem": h.ecosystem, "name": h.name, "version": h.version, "display_name": h.about,
+                    "description": None, "install": h.install, "score": h.score} for h in result.hits]
+        return {"query": q, "results": results, "warnings": result.warnings,
+                "not_searched": [e for e, _ in result.not_searched]}
 
     def pins(self) -> dict[str, Any]:
         return {"pins": to_json(self.engine_factory().db.pins())}

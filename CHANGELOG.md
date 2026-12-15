@@ -2,6 +2,16 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `smartpm find <words>`: searches every available package manager at once (in parallel; managers
+  sharing a tool, like winget and msstore, take turns), ranks the hits (exact id or name first,
+  apps before libraries) and shows the exact `smartpm install ...` command for each. In a terminal
+  it offers "Install one now? Type its number". Managers that are not installed are listed as
+  "Not searched" with the command that adds them. `--json` gives the commands too.
+- The dashboard search uses the same ranking and has a Copy command button.
+
 ## 0.1.3 - 2026-12-14
 
 ### Added

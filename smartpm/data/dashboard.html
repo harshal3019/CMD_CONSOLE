@@ -446,7 +446,8 @@ $("findform").addEventListener("submit", async (e) => {
   try {
     if (S.mode === "search") {
       const r = await api("/v1/search", { query: q, ecosystem: $("q-eco").value || null, limit: 10 });
-      renderResults(r.results.map((x) => ({ ref: x.ecosystem + ":" + x.name, version: x.version, text: x.display_name || firstLine(x.description) })), r.warnings);
+      renderResults(r.results.map((x) => ({ ref: x.ecosystem + ":" + x.name, version: x.version, text: x.display_name || firstLine(x.description), cmd: x.install })),
+        r.warnings.concat(r.not_searched && r.not_searched.length ? ["Not searched (not installed here): " + r.not_searched.join(", ") + ". The Overview tab shows how to add them."] : []));
     } else {
       const r = await api("/v1/recommend", { task: q });
       renderResults(r.recommendations.map((x) => ({ ref: x.ecosystem + ":" + x.id, version: null, text: x.why, ready: x.available })), []);
@@ -461,7 +462,9 @@ function renderResults(rows, warnings) {
   const body = el("tbody", {}, rows.map((r) => {
     const verdict = el("span");
     return el("tr", {},
-      el("td", { class: "ref" }, r.ref, r.ready === false ? [" ", badge("manager missing", "warn")] : null),
+      el("td", { class: "ref" }, r.ref, r.ready === false ? [" ", badge("manager missing", "warn")] : null,
+        r.cmd ? el("div", {}, el("button", { class: "btn small", text: "Copy command", title: r.cmd,
+          onclick: () => navigator.clipboard.writeText(r.cmd).then(() => toast("Copied: " + r.cmd)) })) : null),
       el("td", { text: r.version || "" }),
       el("td", { class: "desc", text: r.text || "" }),
       el("td", { class: "actions" }, verdict,

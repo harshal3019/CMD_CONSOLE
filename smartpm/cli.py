@@ -292,6 +292,54 @@ def search(
         err_console.print(f"[yellow]warning:[/yellow] {w}")
 
 
+#: True when a person is at the keyboard (find then offers to install a hit). Tests replace it.
+def interactive() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty() and sys.stdout.isatty())
+
+
+@app.command("find")
+@handle_errors
+def find_cmd(
+    query: list[str] = typer.Argument(..., help="What to look for, e.g. 7zip  or  pdf reader"),
+    eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Only these package managers."),
+    limit: int = typer.Option(5, "--limit", min=1, max=50, help="Results per package manager."),
+) -> None:
+    """Find a package by name and show the exact command to install it (best matches first)."""
+    from smartpm import find
+
+    text = " ".join(query).strip()
+    if not text:
+        raise SmartpmError("Tell smartpm what to find.", hint="e.g. smartpm find 7zip")
+    engine = engine_factory()
+    result = find.find(engine, text, ecos(eco), limit)
+    if STATE["json"]:
+        emit_json(result.as_dict())
+        return
+    if not result.hits:
+        console.print(f"Nothing found for '{text}'.", markup=False)
+        console.print(f'Try another word, or find software by what it does: smartpm recommend "{text}"', markup=False)
+    else:
+        table = make_table("#", "Install command", "Version", "About")
+        for i, h in enumerate(result.hits, 1):
+            table.add_row(str(i), escape(h.install), escape(h.version or ""), escape(h.about))
+        console.print(table)
+        console.print("Copy a command to install it. Check one first: smartpm install <ref> --dry-run", markup=False)
+    for w in result.warnings:
+        err_console.print(f"[yellow]warning:[/yellow] {escape(w)}")
+    if result.not_searched:
+        names = ", ".join(e for e, _ in result.not_searched)
+        console.print(f"[dim]Not searched (not installed here): {escape(names)}. "
+                      f"smartpm doctor shows how to add them.[/dim]")
+    if result.hits and interactive():
+        answer = typer.prompt("Install one now? Type its number, or press Enter to skip", default="", show_default=False).strip()
+        if answer:
+            if not answer.isdigit() or not 1 <= int(answer) <= len(result.hits):
+                raise SmartpmError(f"'{answer}' is not one of the numbers above.", hint=f"Pick 1-{len(result.hits)}, or press Enter to skip.")
+            hit = result.hits[int(answer) - 1]
+            install([hit.install.split(" ", 2)[2].strip('"')], force=False, dry_run=False, project=False,
+                    cooldown=None, allow_scripts=False)
+
+
 @app.command()
 @handle_errors
 def info(ref: str, project: bool = PROJECT_OPT) -> None:

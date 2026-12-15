@@ -117,7 +117,7 @@ smartpm does not replace these tools; it drives them for you, safely and with un
 Try a few read-only commands; they change nothing:
 
 ```powershell
-smartpm search ripgrep           # search every available package manager
+smartpm find 7zip                # find a package; shows the command to install each hit
 smartpm info pip:requests        # details from the registry
 smartpm check pip:requests       # safety verdict: ALLOW / CAUTION / BLOCK
 smartpm list                     # everything installed, all managers
@@ -228,6 +228,30 @@ smartpm upgrade pip:requests --explain   # what changed in the new version, then
 smartpm uninstall npm:typescript
 smartpm why pip:idna      # first: does anything still need it?
 ```
+
+### Find a package and get its install command
+
+```powershell
+smartpm find 7zip
+smartpm find pdf reader          # several words are fine
+smartpm find requests -e pip     # only one package manager
+```
+
+`find` searches every package manager on this computer at once and lists the best matches first,
+each with the exact command to install it:
+
+```text
+#  Install command                    Version  About
+1  smartpm install winget:7zip.7zip   26.06    7-Zip
+2  smartpm install gh:ip7z/7zip                7-Zip
+3  smartpm install npm:7zip-binaries  0.0.5    7zip binaries for node.js project
+```
+
+Copy a command and run it. In a terminal, `find` also asks "Install one now? Type its number": type
+`1` and Enter to install the first one (you still see the plan and the safety check), or just
+press Enter to skip. Managers that are not installed are listed as "Not searched"; `smartpm doctor`
+shows how to add them. The dashboard's **Find & install** tab uses the same search and has a
+**Copy command** button.
 
 ### Find software for a job
 

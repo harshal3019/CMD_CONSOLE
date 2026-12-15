@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.6 - 2026-12-15
 
 ### Added
 - Central dashboard for many machines: `smartpm server start` (admin), `smartpm join <url> --code`

@@ -250,6 +250,27 @@ smartpm upgrade pip:requests         # one package
 smartpm upgrade --all                # everything (pinned packages are skipped)
 smartpm upgrade --all -e npm         # only npm packages
 smartpm upgrade pip:requests --explain   # what changed in the new version, then asks
+smartpm upgrade --all --dry-run      # what would be upgraded; nothing changes
+```
+
+**Upgrades that break are undone by themselves.** After each upgrade smartpm checks that the
+package still works and, if not, puts the old version back. The output then says `UNDO`, with the
+reason and the command to keep the new version anyway.
+
+| Check | What it does |
+|---|---|
+| Python packages | Imports the package, and runs `pip check`: a new conflict (another package needs the old version) counts as broken |
+| npm packages | The package's commands must still parse (`node --check`; nothing is run) |
+| Your tests (`--test`) | Your own command, for example `--test "pytest -q"`, runs before and after the upgrade |
+| Every manager | The new version must really be installed |
+
+A check that already failed before the upgrade is not blamed on it. Other managers (winget,
+Scoop, ...) get the version check and your tests.
+
+```powershell
+smartpm upgrade pip:django --test "pytest -q"   # your tests decide
+smartpm upgrade --all --no-verify               # skip the checks
+smartpm upgrade pip:x --no-rollback             # check, but keep the new version
 ```
 
 ### Remove
@@ -372,7 +393,14 @@ own code, global or one project, and are you in an admin terminal.
 smartpm check pip:requests@2.25.0      # CAUTION, risk 61, 4 medium, fixed in 2.33.0, impact LOW
 smartpm scan                            # every installed package, worst first, with fix commands
 smartpm scan --fail-on high             # exit code 2 if anything high or critical (for scripts)
+smartpm scan --fix --dry-run            # the plan: each vulnerable package -> its fixed version
+smartpm scan --fix                      # do it (asks first)
+smartpm scan --fix --level high         # only high and critical
 ```
+
+`scan --fix` installs the fixed version of each package, one by one, with the same checks as an
+upgrade: a fixed version that breaks something here is undone and listed as "rolled back".
+Packages without a fixed version (and known malware) are listed with the command to remove them.
 
 Covered: Python, Node.js, Rust, Go, Ruby, .NET and PHP packages (data from osv.dev). winget, Scoop,
 Chocolatey and Linux system packages have no public advisory database and are shown as

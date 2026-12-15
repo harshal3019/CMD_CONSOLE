@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
 from smartpm.audit import AuditLog
 from smartpm.backends import Backend, Registry
@@ -39,6 +39,10 @@ class ActionOutcome:
     blocked: bool = False
     #: Hardware notes from the plan (GPU build chosen, warnings).
     notes: list[str] = field(default_factory=list)
+    #: Checks after an upgrade (smartpm.verify.VerifyResult), when they ran.
+    verify: Any = None
+    #: The change failed its checks and was undone.
+    rolled_back: bool = False
 
 
 @dataclass
@@ -87,6 +91,8 @@ class Engine:
         self.allow_scripts_override = False
         #: Free-space probe for the readiness check (tests replace it); None = the real disk.
         self.free_bytes = None
+        #: smartpm.verify.Verifier: check upgrades and undo the ones that break (None = off).
+        self.verifier = None
 
     # ----- supply-chain settings ----------------------------------------------------
     @property
@@ -310,8 +316,8 @@ class Engine:
                                hint=(f"{fix[0].upper()}{fix[1:]}" if fix else "") +
                                f" (or try anyway: smartpm install {backend.name}:{name} --force)")
         self._prepare(backend, name)
-        result = backend.install(name, version)
-        outcome = self._record("install", backend, name, before, result, expected=want)
+        outcome = self._verified(backend, name, before, lambda: self._record(
+            "install", backend, name, before, backend.install(name, version), expected=want))
         outcome.safety = report
         note = self.script_note(backend, name, report.facts)
         outcome.notes = notes + ([note] if note else [])
@@ -389,10 +395,46 @@ class Engine:
             if pick.version:
                 want = backend.canonical_version(pick.version)
                 self._policy_block("upgrade", backend, name, self.policy.check_ref(backend.name, name, want), before)
-                outcome = self._record("upgrade", backend, name, before, backend.install(name, pick.version), expected=want)
-                outcome.notes = [pick.note]  # type: ignore[list-item]
+                version = pick.version
+                outcome = self._verified(backend, name, before, lambda: self._record(
+                    "upgrade", backend, name, before, backend.install(name, version), expected=want))
+                outcome.notes.insert(0, pick.note)  # type: ignore[arg-type]
                 return outcome
-        return self._record("upgrade", backend, name, before, backend.upgrade(name))
+        return self._verified(backend, name, before, lambda: self._record("upgrade", backend, name, before, backend.upgrade(name)))
+
+    def _verified(self, backend: Backend, name: str, before: str | None,
+                  change: Callable[[], ActionOutcome]) -> ActionOutcome:
+        """Run a version change; with a verifier, check the package afterwards and undo it if it broke."""
+        if self.verifier is None or before is None:
+            return change()
+        base = self.verifier.baseline(backend, name)
+        outcome = change()
+        if not outcome.ok or outcome.skipped or outcome.history_id is None:
+            return outcome
+        result = self.verifier.after(backend, name, base)
+        outcome.verify = result
+        if result.ok:
+            return outcome
+        ref, new = f"{backend.name}:{name}", outcome.to_version or "?"
+        outcome.ok = False
+        if not self.verifier.rollback:
+            outcome.message = f"{new} is installed but failed its check ({result.reason()}); kept as asked."
+            outcome.hint = f"Undo it: smartpm rollback {outcome.history_id}"
+            return outcome
+        try:
+            undo = self.rollback(outcome.history_id)
+            outcome.rolled_back = undo.ok
+            problem = undo.message.strip()
+        except SmartpmError as exc:
+            problem = exc.message
+        if outcome.rolled_back:
+            outcome.message = f"{new} failed its check ({result.reason()}); rolled back to {before}."
+            outcome.hint = f"Keep {new} anyway: smartpm install {ref}@{new} (or upgrade with --no-verify)"
+        else:
+            outcome.message = (f"{new} failed its check ({result.reason()}) and putting {before} back failed: "
+                               + (problem.splitlines()[-1] if problem else "unknown error"))
+            outcome.hint = f"Undo it by hand: smartpm rollback {outcome.history_id}"
+        return outcome
 
     def upgrade_all(self, ecosystems: list[str] | None = None, notify: Notify | None = None) -> UpgradeSummary:
         """Upgrade every outdated, unpinned package across available backends."""

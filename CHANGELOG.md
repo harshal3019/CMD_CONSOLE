@@ -2,6 +2,19 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Safe upgrades: after each upgrade smartpm checks the package still works and puts the old
+  version back if not (Python: imports and no new `pip check` conflict; npm: command files pass
+  `node --check`; `--test CMD`: your tests before and after; every manager: the version is really
+  installed). Only a check that passed before counts. `--no-verify`, `--no-rollback`.
+- `smartpm scan --fix [--level LEVEL] [--dry-run]`: upgrade every vulnerable package to its fixed
+  version, plan first, with the same checks and automatic undo; packages without a fix (and
+  malware) are listed with the command to remove them.
+- `smartpm upgrade --dry-run`: what would be upgraded (the docs already mentioned it, but the
+  option was missing).
+
 ## 0.1.11 - 2026-12-15
 
 ### Added

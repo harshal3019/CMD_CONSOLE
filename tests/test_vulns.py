@@ -99,7 +99,7 @@ def test_checker_asks_osv_and_adds_context(engine):
     backend = engine.registry.get("fake")
     backend.osv_ecosystem = "PyPI"
     backend.kind = "library"
-    backend.registry["requests"] = "2.25.0"
+    backend.registry["requests"] = ["2.25.0"]
     report = SafetyChecker(http, popular={}).check(backend, "requests", "2.25.0")
     assert report.verdict is Verdict.CAUTION and len(report.advisories) == 4
     assert report.impact["level"] in ("low", "medium") and "GHSA-j8r2-6x86-q33q" in report.facts.vulnerabilities

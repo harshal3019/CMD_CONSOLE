@@ -173,7 +173,23 @@ Turn the line off with the environment variable `SMARTPM_NO_UPDATE_CHECK=1`.
     smartpm upgrade --all
     smartpm upgrade --all -e pip         # only one manager
 
-**3. Know what changes before updating**
+**3. Upgrades that break are undone by themselves**
+
+After each upgrade smartpm checks that the package still works, and puts the old version back if
+it does not ("UNDO" in the output):
+
+- Python packages: it imports the package, and `pip check` must not show a new conflict
+  (another package needing the old version).
+- npm packages: the package's commands must still parse (`node --check`; nothing is run).
+- Your own tests, if you give them: they run before and after.
+
+A check that already failed before the upgrade is never blamed on it.
+
+    smartpm upgrade pip:django --test "pytest -q"   # your tests decide
+    smartpm upgrade --all --no-verify               # no checks
+    smartpm upgrade pip:x --no-rollback             # check, but keep the new version
+
+**4. Know what changes before updating**
 
     smartpm upgrade pip:requests --explain
 
@@ -312,6 +328,9 @@ admin terminal, and which version fixes it.
     smartpm check pip:requests@2.25.0   # every advisory, severity, fix, impact here
     smartpm scan                        # what is ALREADY installed here and is vulnerable
     smartpm scan --fail-on high         # exit code 2 if anything high or critical (for scripts)
+    smartpm scan --fix --dry-run        # the fix plan: each package -> its fixed version
+    smartpm scan --fix                  # do it (asks first); a fix that breaks a package is undone
+    smartpm scan --fix --level high     # only high and critical
 
 `smartpm scan` covers Python, npm, Rust, Ruby, PHP, Go and .NET packages (the managers with a
 public vulnerability database); winget, Scoop and Chocolatey apps cannot be scanned. It also runs
@@ -462,11 +481,11 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("recommend", "Suggestions for a task (\"pdf editor\")"),
         ("info", "Details of one package"),
         ("check", "Safety verdict only (ALLOW / CAUTION / BLOCK), vulnerabilities and their impact"),
-        ("scan", "Installed packages with known vulnerabilities, impact here, and the fix"),
+        ("scan", "Installed packages with known vulnerabilities, impact here, and the fix (--fix upgrades them)"),
     ]),
     ("Install, update, remove", [
         ("install", "Install packages (--dry-run to look first)"),
-        ("upgrade", "Update packages, or --all"),
+        ("upgrade", "Update packages, or --all; a package that breaks is put back"),
         ("uninstall", "Remove packages"),
         ("use", "Switch a gh:/url: app to another installed version"),
         ("list", "What is installed"),

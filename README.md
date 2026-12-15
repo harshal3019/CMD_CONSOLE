@@ -129,9 +129,10 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm info <ref>` | Registry details, installed version, available versions |
 | `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK): risk 0-100, every known vulnerability with severity, CVSS and fixed version, and the impact on this machine |
 | `smartpm scan [-e eco] [--fail-on LEVEL]` | Check every installed package against known vulnerabilities (OSV): worst first, impact here and the exact fix command; `--fail-on high` exits 2 for scripts/CI |
+| `smartpm scan --fix [--level LEVEL] [--dry-run]` | Upgrade each vulnerable package to its fixed version (plan first, asks), each one checked and undone if it breaks |
 | `smartpm install <ref>... [--dry-run] [--force] [--cooldown N] [--allow-scripts]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
 | `smartpm uninstall <ref>...` | Remove |
-| `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N]` | Upgrade; pinned packages are skipped |
+| `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N] [--dry-run]` | Upgrade; pinned packages are skipped. Each upgrade is checked (Python: import + `pip check`; npm: commands parse; `--test CMD`: your tests before and after) and put back if it broke; `--no-verify`, `--no-rollback` |
 | `smartpm upgrade <ref>... --explain` | Release notes, breaking changes and affected project files (Claude summary when configured), then asks before upgrading |
 | `smartpm sbom [file] [-e eco] [--licenses]` | Everything installed, all ecosystems, as a CycloneDX 1.6 JSON SBOM |
 | `smartpm bundle create <setup> <folder>` / `bundle install <folder>` | Download a setup file's packages (with dependencies) into a folder; install them on a machine without internet |
@@ -360,6 +361,16 @@ new is blocked (exit 2). An explicit `name@version` is never changed. `--cooldow
 `install`, `upgrade` and `apply`, or `cooldown_days` in the policy, changes the window. It applies
 where the registry publishes a date per version: PyPI, npm, crates.io, RubyGems, Packagist; for other
 managers the age is unknown and nothing changes. Prereleases are never chosen as the fallback.
+
+**Safe upgrades with automatic undo.** Before an upgrade (or a version change of an installed
+package) smartpm records a baseline; afterwards it checks again and undoes the change when a check
+that passed before now fails. Python packages: their top-level modules must still import, and
+`pip check` must show no new broken requirement. npm packages: their command files must still pass
+`node --check` (a syntax check; nothing is run). `--test "pytest -q"` adds your own tests, run once
+before and after each upgrade. Every manager: the new version must really be installed. The output
+shows each check; an undone upgrade is `UNDO`, counted as "rolled back", with the command to keep the
+new version anyway. `--no-verify` turns the checks off, `--no-rollback` keeps the new version and
+only reports. This applies to `upgrade` and `scan --fix`; a fresh install has no baseline to compare.
 
 **npm install scripts.** `preinstall` / `install` / `postinstall` scripts (and node-gyp builds) run
 arbitrary code at install time, so smartpm installs npm packages with `--ignore-scripts` (also in
@@ -632,6 +643,10 @@ fix command. The daily background check runs it too, so any smartpm command ment
 packages and the central dashboard shows a "N vulnerable" badge and a list per machine.
 winget, Scoop, Chocolatey and system packages have no public advisory database, so they are not
 scanned (listed as "not scanned").
+
+**Fix them:** `smartpm scan --fix` installs the fixed version of each one (plan first, then asks;
+`--dry-run` for the plan only, `--level high` for high and critical only). Each fix goes through the
+same checks as an upgrade, so a fixed version that breaks something here is put back.
 
 ## Missing package managers are installed first
 

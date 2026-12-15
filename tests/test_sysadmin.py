@@ -307,4 +307,4 @@ def test_upgrade_all_json_summary(cli_engine):
     cli_engine.policy = Policy(source="p", deny_packages=["fake:tool"])
     res = runner.invoke(cli.app, ["--json", "upgrade", "--all"])
     data = json.loads(res.stdout)
-    assert data["summary"] == {"upgraded": 0, "skipped": 0, "blocked": 1, "failed": 0} and res.exit_code == 2
+    assert data["summary"] == {"upgraded": 0, "skipped": 0, "blocked": 1, "rolled_back": 0, "failed": 0} and res.exit_code == 2

@@ -214,11 +214,34 @@ def print_outcome(o: ActionOutcome) -> None:
             console.print(f"      {note}", markup=False, style="yellow")
     else:
         last = o.message.strip().splitlines()[-1] if o.message.strip() else ""
-        console.print(f"[red]FAIL[/red]  {ref}  ", markup=True, end="")
+        label = "[yellow]UNDO[/yellow]" if o.rolled_back else "[red]FAIL[/red]"
+        console.print(f"{label}  {ref}  ", markup=True, end="")
         console.print(last, markup=False)
         if o.hint:
             console.print("      [cyan]Fix:[/cyan] ", markup=True, end="")
             console.print(o.hint, markup=False)
+    if o.verify is not None:
+        for c in o.verify.checks:
+            mark, style = ("ok", "dim") if c.ok else ("FAILED", "red") if c.ok is False else ("not checked", "dim")
+            console.print(f"      check {mark}: {c.name}: {c.detail}", markup=False, style=style, soft_wrap=True)
+
+
+VERIFY_OPT = typer.Option(True, "--verify/--no-verify",
+                          help="Check the package still works after the upgrade (Python: import it; npm: its commands "
+                               "parse) and put the old version back if it broke.")
+TEST_OPT = typer.Option(None, "--test", help='Also run your own tests before and after, e.g. --test "pytest -q"; '
+                                              "a failure after the upgrade undoes it.")
+NO_ROLLBACK_OPT = typer.Option(False, "--no-rollback", help="When a check fails, keep the new version (report only).")
+
+
+def supply_verifier(engine: Engine, verify: bool, test: str | None, no_rollback: bool) -> Engine:
+    """--verify / --test / --no-rollback for this command's engine."""
+    from pathlib import Path
+
+    from smartpm.verify import Verifier
+
+    engine.verifier = Verifier(test, str(Path.cwd()), rollback=not no_rollback) if verify or test else None
+    return engine
 
 
 def outcomes_exit(outcomes: list[ActionOutcome]) -> int:
@@ -766,9 +789,16 @@ def upgrade(
     cooldown: Optional[int] = COOLDOWN_OPT,
     allow_scripts: bool = SCRIPTS_OPT,
     explain: bool = typer.Option(False, "--explain", help="First summarise the changelog, breaking changes and affected project files."),
+    verify: bool = VERIFY_OPT,
+    test: Optional[str] = TEST_OPT,
+    no_rollback: bool = NO_ROLLBACK_OPT,
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be upgraded; change nothing."),
 ) -> None:
-    """Upgrade packages to their latest version (pins are respected)."""
-    engine = supply_options(engine_factory(), cooldown, allow_scripts)
+    """Upgrade packages to their latest version (pins are respected); a package that breaks is put back."""
+    engine = supply_verifier(supply_options(engine_factory(), cooldown, allow_scripts), verify, test, no_rollback)
+    if dry_run:
+        upgrade_preview(engine, refs or [], all_, ecos(eco), project)
+        return
     explanations: list = []
     if explain:
         if all_ or not refs:
@@ -800,16 +830,61 @@ def upgrade(
     else:
         raise SmartpmError("Nothing to upgrade.", hint="smartpm upgrade <pkg>   or   smartpm upgrade --all")
     summary = {"upgraded": sum(1 for o in outcomes if o.ok and not o.skipped), "skipped": sum(1 for o in outcomes if o.skipped),
-               "blocked": sum(1 for o in outcomes if o.blocked), "failed": sum(1 for o in outcomes if not o.ok and not o.blocked)}
+               "blocked": sum(1 for o in outcomes if o.blocked), "rolled_back": sum(1 for o in outcomes if o.rolled_back),
+               "failed": sum(1 for o in outcomes if not o.ok and not o.blocked and not o.rolled_back)}
     if not STATE["json"]:
         for o in outcomes:
             print_outcome(o)
-        console.print(f"{summary['upgraded']} upgraded, {summary['skipped']} skipped, {summary['blocked']} blocked, {summary['failed']} failed.")
+        console.print(f"{summary['upgraded']} upgraded, {summary['skipped']} skipped, {summary['blocked']} blocked, "
+                      f"{summary['rolled_back']} rolled back, {summary['failed']} failed.")
     board = dashboard_after(outcomes)
     if STATE["json"]:
         emit_json({"results": outcomes, "summary": summary, **({"explanations": explanations} if explanations else {}),
                    **({"dashboard": board} if board else {})})
     raise typer.Exit(outcomes_exit(outcomes))
+
+
+def upgrade_preview(engine: Engine, refs: list[str], all_: bool, eco: list[str] | None, project: bool) -> None:
+    """``upgrade --dry-run``: what would be upgraded, without changing anything."""
+    rows: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+    if all_:
+        for backend in engine.registry.available():
+            if eco and backend.name not in eco:
+                continue
+            try:
+                for pkg in backend.outdated():
+                    pinned = bool(pkg.pinned or engine.db.get_pin(backend.name, pkg.name))
+                    rows.append({"ref": f"{backend.name}:{pkg.name}", "current": pkg.current, "latest": pkg.latest,
+                                 "action": "skip (pinned)" if pinned else "upgrade"})
+            except Exception as exc:
+                errors[backend.name] = str(exc)
+    elif refs:
+        for raw in refs:
+            backend, name = engine.resolve_installed(ref_of(raw, project))
+            current = backend.installed_version(name)
+            pinned = engine.db.get_pin(backend.name, name)
+            plan = backend.plan(name) if current else None
+            latest = plan.to_version if plan else None
+            action = ("not installed" if current is None else "skip (pinned)" if pinned
+                      else "up to date" if latest in (None, current) else "upgrade")
+            rows.append({"ref": f"{backend.name}:{name}", "current": current, "latest": latest, "action": action})
+    else:
+        raise SmartpmError("Nothing to upgrade.", hint="smartpm upgrade <pkg> --dry-run   or   smartpm upgrade --all --dry-run")
+    todo = sum(1 for r in rows if r["action"] == "upgrade")
+    checked = "checked after each upgrade and put back if it breaks" if engine.verifier else "not checked (--no-verify)"
+    if STATE["json"]:
+        emit_json({"dry_run": True, "plan": rows, "upgrades": todo, "verify": bool(engine.verifier), "errors": errors})
+        return
+    if rows:
+        table = make_table("Ref", "Installed", "Newest", "Would")
+        for r in rows:
+            table.add_row(r["ref"], r["current"] or "-", r["latest"] or "?", r["action"])
+        console.print(table)
+    for name, err in errors.items():
+        console.print(f"{name}: could not check ({err})", style="dim", markup=False, soft_wrap=True)
+    console.print(f"Dry run: {todo} package(s) would be upgraded ({checked}); the update cooldown may pick a slightly "
+                  "older release. Nothing was changed.", markup=False, soft_wrap=True)
 
 
 def explain_refs(engine: Engine, refs: list) -> list:
@@ -1603,17 +1678,30 @@ def scan_cmd(
     eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Limit to ecosystem(s)."),
     fail_on: Optional[str] = typer.Option(None, "--fail-on", help="Exit with code 2 when a vulnerability is this severe "
                                                                    "or worse: critical, high, medium or low (for scripts)."),
+    fix: bool = typer.Option(False, "--fix", help="Upgrade every vulnerable package to its fixed version (shows the plan, "
+                                                  "asks first; each one is checked and put back if it breaks)."),
+    level: str = typer.Option("low", "--level", help="With --fix: only packages whose worst advisory is this severe or "
+                                                     "worse: critical, high, medium or low."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="With --fix: show the plan only."),
+    verify: bool = VERIFY_OPT,
+    test: Optional[str] = TEST_OPT,
+    no_rollback: bool = NO_ROLLBACK_OPT,
 ) -> None:
     """Known vulnerabilities in the packages already installed here, how much they can affect this machine, and the fix."""
     from smartpm import updatecheck, vulns, vulnscan
 
-    if fail_on and fail_on.lower() not in SCAN_LEVELS:
-        raise SmartpmError(f"--fail-on takes one of: {', '.join(SCAN_LEVELS)}")
+    for opt, value in (("--fail-on", fail_on), ("--level", level)):
+        if value and value.lower() not in SCAN_LEVELS:
+            raise SmartpmError(f"{opt} takes one of: {', '.join(SCAN_LEVELS)}")
+    engine = engine_factory()
     notify = None if STATE["json"] else (lambda m: err_console.print(m, style="dim", markup=False))
-    result = vulnscan.scan(engine_factory(), ecos(eco), notify)
+    result = vulnscan.scan(engine, ecos(eco), notify)
     updatecheck.remember_scan(result)
     failed = bool(fail_on) and any(vulns.LEVELS.index(i["worst"]) >= vulns.LEVELS.index(fail_on.upper())
                                    for i in result["items"])
+    if fix:
+        scan_fix(supply_verifier(engine, verify, test, no_rollback), result, level, dry_run, failed)
+        return
     if STATE["json"]:
         emit_json(result | {"failed": failed})
     else:
@@ -1639,6 +1727,79 @@ def scan_cmd(
             console.print(f"{e}: {err}", style="dim", markup=False, soft_wrap=True)
     if failed:
         raise typer.Exit(EXIT_BLOCKED)
+
+
+def scan_fix(engine: Engine, result: dict, level: str, dry_run: bool, failed: bool) -> None:
+    """``smartpm scan --fix``: install the fixed version of each vulnerable package, checked and undone if it breaks."""
+    from smartpm import updatecheck, vulns, vulnscan
+
+    floor = vulns.LEVELS.index(level.upper())
+    chosen = [i for i in result["items"] if vulns.LEVELS.index(i["worst"]) >= floor]
+    todo = [i for i in chosen if i["fixed"]]
+    no_fix = [i for i in chosen if not i["fixed"]]
+    plan = [{"ref": i["ref"], "from": i["version"], "to": i["fixed"], "worst": i["worst"].lower(),
+             "malicious": i["malicious"]} for i in todo]
+    stuck = [{"ref": i["ref"], "version": i["version"], "worst": i["worst"].lower(), "malicious": i["malicious"],
+              "unfixed": i["unfixed"]} for i in no_fix]
+    if not STATE["json"]:
+        console.print(f"{result['vulnerable']} of {result['scanned']} installed packages have known vulnerabilities.",
+                      markup=False)
+        if plan:
+            table = make_table("Package", "Installed", "Fixed version", "Worst")
+            for p in plan:
+                table.add_row(p["ref"], p["from"], p["to"], "MALWARE" if p["malicious"] else p["worst"])
+            console.print(f"Fix plan ({len(plan)}):", markup=False)
+            console.print(table)
+        for p in stuck:
+            what = "known MALWARE: remove it" if p["malicious"] else "no fixed version published yet"
+            console.print(f"  {p['ref']} {p['version']} ({p['worst']}): {what}. smartpm uninstall {p['ref']}",
+                          markup=False, style="yellow", soft_wrap=True)
+    base = {"scanned": result["scanned"], "vulnerable": result["vulnerable"], "plan": plan, "no_fix": stuck, "failed": failed}
+    if not plan or dry_run:
+        if STATE["json"]:
+            emit_json(base | {"dry_run": dry_run, "results": []})
+        elif not plan:
+            console.print("Nothing to fix automatically." if not chosen else "None of them has a fixed version yet.",
+                          markup=False)
+        else:
+            console.print("Dry run: nothing was changed.", markup=False)
+        raise typer.Exit(EXIT_BLOCKED if failed else 0)
+    if not confirm(f"Upgrade {len(plan)} package(s) to their fixed versions?"):
+        if STATE["json"]:
+            emit_json(base | {"dry_run": False, "results": []})
+        else:
+            console.print("Nothing changed.", markup=False)
+        raise typer.Exit(0)
+    outcomes: list[ActionOutcome] = []
+    for p in plan:
+        if not STATE["json"]:
+            console.print(f"Fixing {p['ref']} {p['from']} -> {p['to']}...", markup=False, style="dim")
+        ref = parse_ref(f"{p['ref']}@{p['to']}")
+        try:
+            outcomes.append(engine.install(ref))
+        except SmartpmError as exc:
+            outcomes.append(ActionOutcome(ref.ecosystem or "?", ref.name, "install", False, p["from"], message=exc.message,
+                                          hint=exc.hint, blocked=isinstance(exc, BlockedError)))
+    done = {f"{o.ecosystem}:{o.name}" for o in outcomes if o.ok}
+    updatecheck.remember_scan(vulnscan.without(result, done))
+    summary = {"fixed": sum(1 for o in outcomes if o.ok and not o.skipped), "rolled_back": sum(1 for o in outcomes if o.rolled_back),
+               "blocked": sum(1 for o in outcomes if o.blocked),
+               "failed": sum(1 for o in outcomes if not o.ok and not o.blocked and not o.rolled_back),
+               "left": result["vulnerable"] - len(done)}
+    if not STATE["json"]:
+        for o in outcomes:
+            print_outcome(o)
+        console.print(f"{summary['fixed']} fixed, {summary['rolled_back']} rolled back (broke after the upgrade), "
+                      f"{summary['blocked']} blocked, {summary['failed']} failed; {summary['left']} vulnerable package(s) left.",
+                      markup=False)
+        if summary["rolled_back"]:
+            console.print("Rolled back = the fixed version broke the package here; the old version is back. "
+                          "See the check above, then decide: smartpm install <ref>@<version> --force.", style="dim",
+                          markup=False, soft_wrap=True)
+    board = dashboard_after(outcomes)
+    if STATE["json"]:
+        emit_json(base | {"dry_run": False, "results": outcomes, "summary": summary, **({"dashboard": board} if board else {})})
+    raise typer.Exit(outcomes_exit(outcomes))
 
 
 @app.command("updates")

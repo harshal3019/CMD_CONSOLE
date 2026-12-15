@@ -59,9 +59,18 @@ def scan(engine: Engine, ecosystems: list[str] | None = None,
     with ThreadPoolExecutor(max_workers=8) as pool:
         items = [i for i in pool.map(details, flagged) if i]
     items.sort(key=lambda i: (-vulns.LEVELS.index(i["worst"]), -i["risk"], i["ref"].lower()))
-    by_level = {lv.lower(): sum(1 for i in items if i["worst"] == lv) for lv in reversed(vulns.LEVELS) if lv != "UNKNOWN"}
     return {"checked": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "scanned": len(pkgs),
-            "vulnerable": len(items), "by_worst": by_level, "items": items, "not_scanned": skipped, "errors": errors}
+            "vulnerable": len(items), "by_worst": _by_level(items), "items": items, "not_scanned": skipped, "errors": errors}
+
+
+def _by_level(items: list[dict[str, Any]]) -> dict[str, int]:
+    return {lv.lower(): sum(1 for i in items if i["worst"] == lv) for lv in reversed(vulns.LEVELS) if lv != "UNKNOWN"}
+
+
+def without(result: dict[str, Any], refs: set[str]) -> dict[str, Any]:
+    """The scan result after ``refs`` were fixed."""
+    items = [i for i in result["items"] if i["ref"] not in refs]
+    return {**result, "items": items, "vulnerable": len(items), "by_worst": _by_level(items)}
 
 
 def summary(result: dict[str, Any], limit: int = 25) -> dict[str, Any]:

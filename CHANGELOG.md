@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.9 - 2026-12-15
 
 ### Added
 - License file `smartpm.licp`: created on the first smartpm command in the smartpm data folder

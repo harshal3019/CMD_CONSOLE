@@ -44,7 +44,7 @@ from smartpm.supply import license_problems
 from smartpm.versions import compare_versions
 
 KNOWN_KEYS = {"version", "ecosystems", "packages", "min_verdict", "max_age_days", "min_age_days", "versions", "sources", "description",
-              "cooldown_days", "licenses", "npm_scripts"}
+              "cooldown_days", "licenses", "npm_scripts", "dashboard"}
 CONSTRAINT_RE = re.compile(r"^\s*(==|!=|>=|<=|>|<|=)?\s*([A-Za-z0-9][A-Za-z0-9._+\-~:]*)\s*$")
 VERDICT_RANK = {Verdict.ALLOW: 0, Verdict.CAUTION: 1, Verdict.BLOCK: 2}
 
@@ -73,6 +73,8 @@ class Policy:
     unknown_license: str = "allow"  # allow | block
     npm_scripts: str = "block"  # block | allow
     allow_scripts: list[str] = field(default_factory=list)
+    #: Central dashboard every machine joins on its first smartpm command: {"server", "join_code", "cafile"}.
+    dashboard: dict[str, str] | None = None
     error: str | None = None
     stale: bool = False  # URL unreachable; using the cached copy
 
@@ -152,6 +154,7 @@ class Policy:
             "cooldown_days": self.cooldown_days,
             "licenses": {"allow": self.allow_licenses, "deny": self.deny_licenses, "unknown": self.unknown_license},
             "npm_scripts": {"default": self.npm_scripts, "allow": self.allow_scripts},
+            "dashboard": {"server": self.dashboard["server"], "join_code": "set"} if self.dashboard else None,
         }
 
 
@@ -269,6 +272,14 @@ def from_data(data: Any, source: str) -> Policy:
             if clause.strip() and not CONSTRAINT_RE.match(clause):
                 raise SmartpmError(f"Policy {source}: bad version constraint '{spec}' for {pattern}.")
     p.versions = {str(k): str(v) for k, v in versions.items()}
+    board = data.get("dashboard")
+    if board is not None:
+        if (not isinstance(board, dict) or set(board) - {"server", "join_code", "cafile"}
+                or not str(board.get("server") or "").lower().startswith(("http://", "https://"))
+                or not str(board.get("join_code") or "").strip()):
+            raise SmartpmError(f"Policy {source}: 'dashboard' takes server (http:// or https:// address), "
+                               "join_code and optionally cafile.")
+        p.dashboard = {k: str(v).strip() for k, v in board.items() if v is not None}
     return p
 
 

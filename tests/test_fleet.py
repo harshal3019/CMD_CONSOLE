@@ -247,8 +247,13 @@ def test_install_prints_dashboard_link_when_joined(engine, monkeypatch):
     assert "Your dashboard: http://10.0.0.5:8800/machine/10.0.0.23" in res.stdout.replace("\n", "")
     res = CliRunner().invoke(cli.app, ["--json", "link"])
     assert json.loads(res.stdout)["username"] == "alex"
-    res = CliRunner().invoke(cli.app, ["link", "--leave"])
+    def unreachable(*a, **k):
+        raise cli.SmartpmError("Cannot reach the smartpm server.")
+
+    monkeypatch.setattr(agent, "_post", unreachable)
+    res = CliRunner().invoke(cli.app, ["--yes", "link", "--leave"])
     assert res.exit_code == 0 and agent.load() is None
+    assert "smartpm server remove alex" in res.stdout.replace("\n", "")  # the admin can still remove it
 
 
 def test_link_without_join_explains_how(engine, monkeypatch):
@@ -324,3 +329,110 @@ def test_snapshot_on_this_machine_has_the_expected_shape():
     snap = usage.snapshot(sample=0.05, top=5)
     assert snap["cpu_count"] >= 1 and snap["ram_total_mb"] > 0 and snap["process_count"] > 0
     assert len(snap["packages"]) <= 5 and all({"package", "cpu", "ram_mb"} <= set(p) for p in snap["packages"])
+
+
+# --- joining by itself, leaving, offline machines --------------------------------------------
+
+def test_policy_dashboard_setting_is_validated():
+    from smartpm.policy import from_data
+
+    p = from_data({"dashboard": {"server": "http://10.0.0.5:8800", "join_code": "AB-CD"}}, "test")
+    assert p.dashboard == {"server": "http://10.0.0.5:8800", "join_code": "AB-CD"}
+    assert p.describe()["dashboard"] == {"server": "http://10.0.0.5:8800", "join_code": "set"}  # code not echoed
+    for bad in ({"server": "10.0.0.5"}, {"server": "ftp://x", "join_code": "a"}, {"server": "http://x"},
+                {"server": "http://x", "join_code": "a", "colour": "red"}, "http://x"):
+        with pytest.raises(cli.SmartpmError, match="dashboard"):
+            from_data({"dashboard": bad}, "test")
+
+
+def test_first_command_joins_from_environment_and_only_once(running, engine, monkeypatch):
+    url, store, _ = running
+    monkeypatch.setattr(cli, "engine_factory", lambda: engine)
+    monkeypatch.setattr(agent, "report_in_background", lambda: True)
+    monkeypatch.setenv("SMARTPM_SERVER", url)
+    monkeypatch.setenv("SMARTPM_JOIN_CODE", store.join_code())
+    try:
+        runner = CliRunner(mix_stderr=False)  # click 8.1
+    except TypeError:
+        runner = CliRunner()  # click 8.2+: stderr is always separate
+    res = runner.invoke(cli.app, ["--json", "doctor"])
+    assert res.exit_code == 0
+    json.loads(res.stdout)  # the sign-in goes to stderr: --json output stays valid
+    assert "joined your organisation's smartpm dashboard" in res.stderr and "Password:" in res.stderr
+    cfg = agent.load()
+    assert cfg and cfg["url"] == url and store.machine_for_token(cfg["token"]) is not None
+    res = CliRunner().invoke(cli.app, ["doctor"])
+    assert "Password:" not in res.output  # already joined: nothing more
+
+
+def test_first_command_joins_from_policy_file(running, engine, monkeypatch, tmp_path):
+    url, store, _ = running
+    monkeypatch.setattr(agent, "report_in_background", lambda: True)
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(f"dashboard:\n  server: {url}\n  join_code: {store.join_code()}\n", encoding="utf-8")
+    monkeypatch.setenv("SMARTPM_POLICY", str(policy))
+    got = agent.auto_join()
+    assert got and got["password"] and agent.load()["username"] == got["username"]
+    assert agent.auto_join() is None
+
+
+def test_auto_join_skips_after_leave_and_retries_later_when_unreachable(monkeypatch):
+    monkeypatch.setenv("SMARTPM_SERVER", "http://127.0.0.1:9")
+    monkeypatch.setenv("SMARTPM_JOIN_CODE", "code")
+    first = agent.auto_join()
+    assert first and "Cannot reach" in first["error"]
+    assert agent.auto_join() is None  # tried a moment ago: no 5-second wait on every command
+    attempt = agent.data_dir() / "fleet-attempt"
+    import os
+    import time
+    old = time.time() - agent.AUTO_RETRY_ENV - 1
+    os.utime(attempt, (old, old))
+    assert "error" in agent.auto_join()
+    agent.leave()
+    os.utime(attempt, (old, old))
+    assert agent.auto_join() is None  # left on purpose: never rejoins by itself
+
+
+def test_auto_join_never_runs_for_dashboard_commands(monkeypatch):
+    called = []
+    monkeypatch.setattr(agent, "auto_join", lambda *a, **k: called.append(1))
+    CliRunner().invoke(cli.app, ["help"])
+    CliRunner().invoke(cli.app, ["link"])
+    CliRunner().invoke(cli.app, ["--json", "server", "join-code"])
+    assert called == []
+
+
+def test_leave_removes_machine_and_user_from_server(running, engine, monkeypatch):
+    url, store, _ = running
+    got = agent.join(url, store.join_code())
+    assert store.login(got["username"], got["password"])
+    out = agent.leave()
+    assert out == {"left": True, "server_removed": True, "note": None}
+    assert store.machines() == [] and store.login(got["username"], got["password"]) is None
+    assert agent.load() is None and agent.left_marker().exists()
+    agent.join(url, store.join_code())  # joining on purpose clears "left"
+    assert not agent.left_marker().exists()
+
+
+def test_offline_after_three_days_and_admin_remove(store, monkeypatch):
+    j = store.join("PC-23", "alex", "10.0.0.23")
+    assert store.machines()[0]["offline"] is True  # never reported
+    store.save_report(j["machine_id"], "10.0.0.23", report())
+    assert store.machines()[0]["offline"] is False
+    store.clock.t += fleet.OFFLINE_DAYS * 86400 + 1
+    assert store.machines()[0]["offline"] is True
+    assert [m["id"] for m in store.find("pc-23")] == [j["machine_id"]]
+    assert [m["id"] for m in store.find("10.0.0.23")] == [j["machine_id"]]
+    assert store.find("nothing") == []
+    assert store.remove_machine(j["machine_id"]) and not store.remove_machine(j["machine_id"])
+    assert store.users() == []
+
+
+def test_server_remove_command():
+    store = Store(fleet.server_db_path(), rounds=FAST)
+    store.join("PC-23", "alex", "10.0.0.23")
+    store.join("PC-24", "sam", "10.0.0.24")
+    assert CliRunner().invoke(cli.app, ["--yes", "server", "remove", "nobody"]).exit_code == 1
+    res = CliRunner().invoke(cli.app, ["--json", "--yes", "server", "remove", "pc-23"])
+    assert json.loads(res.stdout)["removed"]["username"] == "alex"
+    assert [m["hostname"] for m in Store(fleet.server_db_path(), rounds=FAST).machines()] == ["PC-24"]

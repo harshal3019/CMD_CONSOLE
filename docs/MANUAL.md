@@ -564,10 +564,29 @@ dashboard and prints `Your dashboard: <link>`. Other commands:
 | `smartpm link --new-password` | Forgot the password: get a new one |
 | `smartpm report` | Send fresh figures now (`--every 15`: every 15 minutes) |
 | `smartpm usage` | The same load figures in this terminal |
-| `smartpm link --leave` | Stop reporting to the dashboard |
+| `smartpm link --leave` | Leave the dashboard (the server removes this computer) |
 | `smartpm server join-code --new` | (admin) a new join code; the old one stops working |
 | `smartpm server users` | (admin) every sign-in and its computer |
 | `smartpm server reset-password <user>` | (admin) a new password for someone |
+| `smartpm server remove <computer>` | (admin) take a computer off the dashboard |
+
+**Skip the join command on every computer:** the admin (or IT) adds this to the company smartpm
+policy, or sets the environment variables `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` on every
+computer, for example by Group Policy:
+
+```yaml
+dashboard:
+  server: http://10.0.0.5:8800
+  join_code: ABCD-EFGH-JKLM
+```
+
+Then the first smartpm command on each computer (any command, e.g. `smartpm doctor`) joins it and
+prints the link, username and password once.
+
+**Removing a computer:** on that computer run `smartpm link --leave`; it disappears from the
+dashboard and does not join again by itself. If smartpm was simply uninstalled, the computer shows
+as **offline** after 3 days without a report; the admin removes it with
+`smartpm server remove <computer name>`.
 
 The dashboard only shows information; it cannot install or remove anything. On a shared network,
 start the server with `--tls-cert` and `--tls-key` so passwords travel encrypted.

@@ -340,8 +340,18 @@ prints your link. Other commands:
     smartpm report                # send a fresh report now (--every 15 keeps sending)
     smartpm usage                 # the same load figures, here in the terminal
 
+**No join command at all:** put the address and code in the smartpm policy (`dashboard:` with
+`server` and `join_code`), or set `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` (for example by Group
+Policy). Then each machine joins on its first smartpm command and prints its sign-in there.
+
+**Leaving:** `smartpm link --leave` removes the machine and its sign-in from the dashboard (and it
+does not join again by itself). `pip uninstall smartpm` cannot tell the server: such a machine
+shows as **offline** after 3 days without a report, and the admin removes it with
+`smartpm server remove <name>`. Reinstalling smartpm keeps the machine joined.
+
 Admin commands: `smartpm server join-code` (--new to change it), `smartpm server users`,
-`smartpm server reset-password <user>`. The dashboard only shows; it cannot install anything.
+`smartpm server reset-password <user>`, `smartpm server remove <machine>`. The dashboard only
+shows; it cannot install anything.
 Plain HTTP can be read on the network: on shared networks start the server with
 `--tls-cert` and `--tls-key`.
 """),
@@ -430,9 +440,10 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("server join-code", "The code machines need to join"),
         ("server users", "Sign-ins and their machines"),
         ("server reset-password", "A new password for a user"),
+        ("server remove", "Take a machine off the dashboard"),
         ("join", "Connect this machine; shows link, username, password"),
         ("report", "Send this machine's load and packages now"),
-        ("link", "This machine's dashboard link; --new-password"),
+        ("link", "This machine's dashboard link; --new-password; --leave"),
         ("usage", "CPU, memory and disk, and the load of each package"),
     ]),
     ("smartpm itself", [

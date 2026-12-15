@@ -2,6 +2,16 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Join the dashboard without a join command: `dashboard: {server, join_code}` in the smartpm policy,
+  or `SMARTPM_SERVER` + `SMARTPM_JOIN_CODE`; each machine joins on its first smartpm command and
+  prints its sign-in once (stderr). Retries after 10 minutes / 6 hours when the server is away.
+- `smartpm link --leave` now also removes the machine and its sign-in on the server, and stops
+  automatic joining. `smartpm server remove <machine>` for the admin. Machines without a report for
+  3 days are marked offline.
+
 ## 0.1.7 - 2026-12-15
 
 ### Fixed

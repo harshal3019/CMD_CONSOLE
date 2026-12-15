@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from smartpm.engine import Engine
 
 TIMEOUT = 20.0
+AUTO_TIMEOUT = 5.0
+AUTO_RETRY_ENV = 10 * 60  # SMARTPM_SERVER set but the server did not answer: try again after 10 minutes
+AUTO_RETRY_POLICY = 6 * 3600  # how often a machine without settings looks at the policy again
 
 
 def config_path() -> Path:
@@ -52,9 +55,9 @@ def link_for(cfg: dict[str, Any]) -> str:
     return f"{cfg['url']}/machine/{cfg.get('ip') or ''}".rstrip("/")
 
 
-def _client(cfg: dict[str, Any] | None = None, cafile: str | None = None) -> httpx.Client:
+def _client(cfg: dict[str, Any] | None = None, cafile: str | None = None, timeout: float = TIMEOUT) -> httpx.Client:
     verify: Any = (cafile or (cfg or {}).get("cafile")) or True
-    return httpx.Client(timeout=TIMEOUT, verify=verify, follow_redirects=False,
+    return httpx.Client(timeout=timeout, verify=verify, follow_redirects=False,
                         headers={"User-Agent": f"smartpm/{__version__}"})
 
 
@@ -84,25 +87,91 @@ def normalise_url(url: str) -> str:
     return url
 
 
-def join(url: str, code: str, cafile: str | None = None) -> dict[str, Any]:
+def left_marker() -> Path:
+    return data_dir() / "fleet-left"
+
+
+def join(url: str, code: str, cafile: str | None = None, timeout: float = TIMEOUT) -> dict[str, Any]:
     """Register this machine. Returns username, password (shown once) and the dashboard link."""
     from smartpm.usage import os_user
 
     url = normalise_url(url)
-    with _client(cafile=cafile) as c:
+    with _client(cafile=cafile, timeout=timeout) as c:
         data = _post(c, url + "/api/agent/join", {"code": code, "hostname": socket.gethostname(), "user": os_user()})
     cfg = {"url": url, "machine_id": data["machine_id"], "token": data["token"], "username": data["username"],
            "ip": data["ip"], "cafile": cafile}
     save(cfg)
+    left_marker().unlink(missing_ok=True)
     return {"username": data["username"], "password": data["password"], "link": link_for(cfg), "url": url}
 
 
-def leave() -> bool:
+def leave() -> dict[str, Any]:
+    """Disconnect: the server removes this machine and its sign-in; smartpm stops reporting and
+    no longer joins automatically (``smartpm join`` undoes that)."""
+    cfg = load()
+    out: dict[str, Any] = {"left": cfg is not None, "server_removed": False, "note": None}
+    if cfg:
+        try:
+            with _client(cfg, timeout=AUTO_TIMEOUT * 2) as c:
+                _post(c, cfg["url"] + "/api/agent/leave", {}, cfg["token"])
+            out["server_removed"] = True
+        except SmartpmError as exc:
+            out["note"] = f"{exc.message} The admin can remove it with: smartpm server remove {cfg.get('username')}"
+        config_path().unlink(missing_ok=True)
+    left_marker().write_text("left\n", encoding="utf-8")
+    return out
+
+
+def auto_settings_env() -> dict[str, str] | None:
+    url = os.environ.get("SMARTPM_SERVER", "").strip()
+    code = os.environ.get("SMARTPM_JOIN_CODE", "").strip()
+    if url and code:
+        return {"server": url, "join_code": code, "cafile": os.environ.get("SMARTPM_SERVER_CAFILE", "").strip()}
+    return None
+
+
+def _recent(path: Path, seconds: float) -> bool:
+    import time
+
     try:
-        config_path().unlink()
-        return True
-    except FileNotFoundError:
+        return time.time() - path.stat().st_mtime < seconds
+    except OSError:
         return False
+
+
+def auto_join(policy_loader: Any = None) -> dict[str, Any] | None:
+    """Join the dashboard the admin configured, on the first smartpm command of a machine.
+
+    Settings: ``SMARTPM_SERVER`` + ``SMARTPM_JOIN_CODE`` (and ``SMARTPM_SERVER_CAFILE``), or
+    ``dashboard:`` in the smartpm policy. Returns the new sign-in (``{"error": ...}`` when the
+    server could not be reached), or None when there is nothing to do. Never raises.
+    """
+    try:
+        if load() or left_marker().exists():
+            return None
+        attempt = data_dir() / "fleet-attempt"
+        settings = auto_settings_env()
+        if settings is None:
+            if _recent(attempt, AUTO_RETRY_POLICY):
+                return None
+            attempt.touch()
+            if policy_loader is None:
+                from smartpm.policy import load_policy as policy_loader  # noqa: N813
+            settings = getattr(policy_loader(), "dashboard", None)
+            if not settings:
+                return None
+        elif _recent(attempt, AUTO_RETRY_ENV):
+            return None
+        attempt.touch()
+        try:
+            got = join(settings["server"], settings["join_code"], settings.get("cafile") or None, timeout=AUTO_TIMEOUT)
+        except SmartpmError as exc:
+            return {"error": exc.message, "server": settings["server"]}
+        attempt.unlink(missing_ok=True)
+        report_in_background()
+        return got
+    except Exception as exc:  # joining must never break the command the user ran
+        return {"error": f"automatic dashboard join failed: {exc}"}
 
 
 def new_password() -> dict[str, Any]:

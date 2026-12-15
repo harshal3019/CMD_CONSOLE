@@ -58,6 +58,7 @@ PBKDF2_ROUNDS = 240_000
 SAMPLES_KEPT = 288  # load history per machine (one per report)
 FAIL_WINDOW = 300
 FAIL_LIMIT = 10
+OFFLINE_DAYS = 3  # a machine without a report for this long is shown as offline
 COOKIE = "smartpm_session"
 ADMIN = "admin"
 _PW_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -239,7 +240,7 @@ class Store:
         sql = "SELECT * FROM machines" + (" WHERE username = ?" if username else "") + " ORDER BY hostname"
         with self.lock:
             rows = self.db.execute(sql, (username,) if username else ()).fetchall()
-        return [summary(r) for r in rows]
+        return [summary(r, self.clock()) for r in rows]
 
     def machine(self, machine_id: str) -> dict[str, Any] | None:
         with self.lock:
@@ -248,7 +249,7 @@ class Store:
                                       (machine_id,)).fetchall()
         if not row:
             return None
-        out = summary(row)
+        out = summary(row, self.clock())
         out["report"] = json.loads(row["report"]) if row["report"] else None
         out["samples"] = [dict(s) for s in samples]
         return out
@@ -261,8 +262,28 @@ class Store:
             report = json.loads(r["report"]) if r["report"] else {}
             ips = set((report.get("system") or {}).get("ips") or [])
             if r["seen_ip"] == ip or ip in ips:
-                out.append(summary(r))
+                out.append(summary(r, self.clock()))
         return out
+
+    def find(self, key: str) -> list[dict[str, Any]]:
+        """Machines matching an id, hostname, username or IP address (for the admin's commands)."""
+        k = key.strip().lower()
+        return [m for m in self.machines() if k in (m["id"], (m["hostname"] or "").lower(), m["username"],
+                                                     m["ip"] or "", *(m["ips"] or []))]
+
+    def remove_machine(self, machine_id: str) -> bool:
+        """Forget a machine: its reports, load history, its user and that user's sessions."""
+        with self.lock, self.db:
+            row = self.db.execute("SELECT username FROM machines WHERE id = ?", (machine_id,)).fetchone()
+            if not row:
+                return False
+            self.db.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
+            self.db.execute("DELETE FROM samples WHERE machine_id = ?", (machine_id,))
+            others = self.db.execute("SELECT 1 FROM machines WHERE username = ?", (row["username"],)).fetchone()
+            if not others:
+                self.db.execute("DELETE FROM users WHERE username = ? AND role = 'user'", (row["username"],))
+                self.db.execute("DELETE FROM sessions WHERE username = ?", (row["username"],))
+        return True
 
     def owner_of(self, machine_id: str) -> str | None:
         with self.lock:
@@ -299,7 +320,7 @@ class Store:
             self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
 
-def summary(row: sqlite3.Row) -> dict[str, Any]:
+def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
     report = json.loads(row["report"]) if row["report"] else {}
     system = report.get("system") or {}
     installed = report.get("installed") or {}
@@ -311,6 +332,7 @@ def summary(row: sqlite3.Row) -> dict[str, Any]:
         "installed": sum(len(v) for v in installed.values()), "outdated": sum(len(v) for v in outdated.values()),
         "top": [p["package"] for p in (system.get("packages") or [])[:3]],
         "smartpm": (report.get("smartpm") or {}).get("version"),
+        "offline": row["last_seen"] is None or (now or time.time()) - row["last_seen"] > OFFLINE_DAYS * 86400,
     }
 
 
@@ -417,6 +439,10 @@ class FleetApi:
                 raise FleetError(400, "Send {\"report\": {...}}.")
             self.store.save_report(machine["id"], req.ip, report)
             return Reply(200, {"ok": True, "ip": req.ip, "username": machine["username"]})
+        if (m, p) == ("POST", "/api/agent/leave"):
+            machine = self._agent(req)
+            self.store.remove_machine(machine["id"])
+            return Reply(200, {"ok": True})
         if (m, p) == ("POST", "/api/agent/password"):
             machine = self._agent(req)
             username, pw = self.store.password_for_machine(machine["id"])

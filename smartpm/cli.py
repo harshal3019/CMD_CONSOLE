@@ -233,6 +233,28 @@ def main_callback(
     if ctx.invoked_subcommand is None:
         console.print(ctx.get_help(), markup=False)
         raise typer.Exit()
+    if ctx.invoked_subcommand not in NO_AUTO_JOIN:
+        auto_join_notice()
+
+
+#: Commands that never join the dashboard by themselves (they manage it, or only explain).
+NO_AUTO_JOIN = {"server", "join", "link", "report", "help", "completion", "self-update"}
+
+
+def auto_join_notice() -> None:
+    """Join the admin's dashboard on this machine's first smartpm command, and say so once."""
+    from smartpm import agent
+
+    got = agent.auto_join()
+    if not got or STATE["silent"]:
+        return
+    if "error" in got:
+        err_console.print(f"Could not join the smartpm dashboard ({got.get('server') or 'server'}): {got['error']} "
+                          "smartpm tries again later; or run: smartpm join <server> --code <code>",
+                          style="dim", markup=False, soft_wrap=True)
+        return
+    print_login("This machine joined your organisation's smartpm dashboard.", got["username"], got["password"],
+                got["link"], out=err_console)
 
 
 # ----- commands ------------------------------------------------------------
@@ -1232,12 +1254,13 @@ def dashboard_cmd(
         server.server_close()
 
 
-def print_login(title: str, username: str, password: str, link: str) -> None:
-    console.print(title, markup=False)
-    console.print(f"  Dashboard: {link}", markup=False, soft_wrap=True)
-    console.print(f"  Username:  {username}", markup=False)
-    console.print(f"  Password:  {password}", markup=False)
-    console.print("  Save the password now: smartpm shows it only once and does not keep it.", style="yellow", markup=False)
+def print_login(title: str, username: str, password: str, link: str, out: Console | None = None) -> None:
+    out = out or console
+    out.print(title, markup=False)
+    out.print(f"  Dashboard: {link}", markup=False, soft_wrap=True)
+    out.print(f"  Username:  {username}", markup=False)
+    out.print(f"  Password:  {password}", markup=False)
+    out.print("  Save the password now: smartpm shows it only once and does not keep it.", style="yellow", markup=False)
 
 
 @server_app.command("start")
@@ -1312,11 +1335,41 @@ def server_users() -> None:
         return
     from datetime import datetime
 
+    import time
+
     table = make_table("User", "Role", "Machine", "IP address", "Last report")
     for r in rows:
         last = datetime.fromtimestamp(r["last_seen"]).strftime("%Y-%m-%d %H:%M") if r["last_seen"] else "-"
+        if r["role"] == "user" and not r["last_seen"]:
+            last = "no report yet"
+        elif r["role"] == "user" and time.time() - r["last_seen"] > fleet.OFFLINE_DAYS * 86400:
+            last += " (offline)"
         table.add_row(r["username"], r["role"], r["hostname"] or ("all" if r["role"] == "admin" else "-"), r["seen_ip"] or "-", last)
     console.print(table)
+
+
+@server_app.command("remove")
+@handle_errors
+def server_remove(machine: str = typer.Argument(..., help="The machine's name, user, IP address or id.")) -> None:
+    """Remove a machine (and its sign-in) from the dashboard, e.g. after smartpm was uninstalled there."""
+    from smartpm import fleet
+
+    store = fleet.Store(fleet.server_db_path())
+    found = store.find(machine)
+    if not found:
+        raise SmartpmError(f"No machine matches {machine!r}.", hint="smartpm server users lists them.")
+    if len(found) > 1:
+        raise SmartpmError(f"{len(found)} machines match {machine!r}: " + ", ".join(f"{m['hostname']} ({m['id']})" for m in found),
+                           hint="Use the id.")
+    m = found[0]
+    if not confirm(f"Remove {m['hostname']} (user {m['username']}, {m['ip']}) from the dashboard?"):
+        raise typer.Exit(EXIT_FAILED)
+    store.remove_machine(m["id"])
+    if STATE["json"]:
+        emit_json({"removed": m})
+    else:
+        console.print(f"Removed {m['hostname']}. If smartpm still runs there, it will report again only after: smartpm join",
+                      markup=False)
 
 
 @server_app.command("reset-password")
@@ -1400,11 +1453,21 @@ def link_cmd(
     from smartpm import agent
 
     if leave:
-        gone = agent.leave()
+        if not confirm("Disconnect this machine from the dashboard (its page and sign-in are removed)?"):
+            raise typer.Exit(EXIT_FAILED)
+        out = agent.leave()
         if STATE["json"]:
-            emit_json({"left": gone})
+            emit_json(out)
+        elif not out["left"]:
+            console.print("This machine had not joined a dashboard. It will not join one automatically now; "
+                          "smartpm join <server> --code <code> connects it.", markup=False)
         else:
-            console.print("This machine no longer reports to the dashboard." if gone else "This machine had not joined a dashboard.", markup=False)
+            console.print("This machine left the dashboard" + (" and the server removed it." if out["server_removed"] else "."),
+                          markup=False)
+            if out["note"]:
+                console.print(f"  {out['note']}", style="yellow", markup=False, soft_wrap=True)
+            console.print("  It will not join again by itself; smartpm join <server> --code <code> reconnects it.",
+                          style="dim", markup=False)
         return
     if new_password:
         got = agent.new_password()

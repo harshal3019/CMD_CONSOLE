@@ -199,7 +199,7 @@ async function showAll() {
     let data;
     try { data = await api("/api/machines"); } catch (e) { return; }
     const ms = data.machines;
-    const online = ms.filter(m => m.last_seen && Date.now() / 1000 - m.last_seen < 3600).length;
+    const offline = ms.filter(m => m.offline && m.last_seen).length;
     const outdated = ms.reduce((a, m) => a + (m.outdated || 0), 0);
     const filter = h("input", { type: "search", placeholder: "Filter by name, user or IP" });
     const body = h("tbody");
@@ -214,14 +214,15 @@ async function showAll() {
           h("td", {}, (m.top || []).join(", ") || h("span", { class: "muted" }, "-")),
           h("td", { class: "num" }, m.installed || 0),
           h("td", { class: "num" }, m.outdated ? h("span", { class: "badge b-warn" }, m.outdated) : "0"),
-          h("td", { class: "muted" }, ago(m.last_seen)))));
+          h("td", { class: "muted" }, m.last_seen ? ago(m.last_seen) : "no report yet",
+            m.offline && m.last_seen ? h("div", {}, h("span", { class: "badge b-bad" }, "offline")) : null))));
       if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 9, class: "empty" },
         ms.length ? "No machine matches." : "No machine has joined yet. On a machine run: smartpm join <this server's address> --code <join code>")));
     };
     filter.addEventListener("input", fill);
     fill();
     main.replaceChildren(
-      h("div", { class: "stats" }, stat("Machines", ms.length, online + " reported in the last hour"),
+      h("div", { class: "stats" }, stat("Machines", ms.length, offline ? offline + " offline (no report for 3+ days)" : "all reporting"),
         stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
         stat("Updates waiting", outdated, "across all machines")),
       h("div", { class: "panel" }, h("h2", {}, "All machines", h("small", {}, "click one for details")),
@@ -288,7 +289,9 @@ function draw(m) {
   const nOutdated = Object.values(outdated).reduce((a, v) => a + v.length, 0);
 
   const head = h("div", { class: "panel" },
-    h("h2", {}, m.hostname || "Machine", h("small", {}, "user " + m.username + " - last report " + ago(m.last_seen))),
+    h("h2", {}, m.hostname || "Machine", h("small", {}, "user " + m.username + " - last report " + ago(m.last_seen)),
+      m.offline ? h("span", { class: "badge b-bad", style: "margin-left:8px" }, "offline") : null),
+    m.offline ? h("div", { class: "note" }, "No report for 3+ days: the machine is off, has no network, or smartpm was removed. The admin can take it off the dashboard with: smartpm server remove " + (m.hostname || m.username)) : null,
     h("table", {}, h("tbody", {},
       h("tr", {}, h("th", {}, "IP address"), h("td", { class: "mono" }, m.ip || "-", (s.ips || []).filter(x => x !== m.ip).length ? "  (adapters: " + s.ips.join(", ") + ")" : "")),
       h("tr", {}, h("th", {}, "Operating system"), h("td", {}, s.os || "-")),

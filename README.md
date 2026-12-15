@@ -475,7 +475,28 @@ After every successful `install`, `upgrade` or `uninstall`, smartpm sends a fres
 background and prints `Your dashboard: <link> (sign in as <user>)` (in `--json`: a `dashboard` key).
 `smartpm report` sends one now (`--every 15` keeps sending), `smartpm link` shows the link again,
 `smartpm link --new-password` replaces a forgotten password, `smartpm link --leave` disconnects.
-Admin: `smartpm server join-code [--new]`, `smartpm server users`, `smartpm server reset-password <user>`.
+Admin: `smartpm server join-code [--new]`, `smartpm server users`, `smartpm server reset-password <user>`,
+`smartpm server remove <machine>`.
+
+**Joining without a join command.** Put the server in the smartpm policy (any policy source works:
+`SMARTPM_POLICY` file or https URL, or the machine-wide `policy.yaml`), or set the environment
+variables `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` (e.g. by Group Policy):
+
+```yaml
+dashboard:
+  server: http://10.0.0.5:8800
+  join_code: ABCD-EFGH-JKLM
+  # cafile: C:\certs\ca.pem   # only for an https server with a private CA
+```
+
+Each machine then joins on its first smartpm command and prints its link, username and password
+there (on stderr, so `--json` output stays valid). If the server cannot be reached it tries again
+after 10 minutes (environment variables) or 6 hours (policy), with a 5-second limit per try.
+
+**Leaving.** `smartpm link --leave` asks the server to remove the machine and its sign-in, and stops
+smartpm from joining again by itself (`smartpm join` reconnects it). `pip uninstall` cannot run any
+code, so it cannot tell the server; reinstalling keeps the machine joined. A machine without a report
+for 3 days is shown as **offline**; the admin removes it with `smartpm server remove <name|user|IP>`.
 
 `smartpm usage` shows the same load figures in the terminal. Load per package comes from the
 program's path: the "Installed apps" registry entries (winget, Chocolatey, installers), Scoop,

@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.4 - 2026-12-15
 
 ### Added
 - `smartpm find <words>`: searches every available package manager at once (in parallel; managers

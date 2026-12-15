@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.14 - 2026-12-15
 
 ### Added
 - Maintainer risk in the safety check: a version published by someone new to an npm package

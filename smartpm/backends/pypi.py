@@ -151,6 +151,7 @@ def facts_from_json(data: dict) -> PackageFacts:
         runtime_requirements=requires or None,
         sizes=sizes or None,
         files=files or None,
+        repository=pypi_repository(info),
     )
 
 

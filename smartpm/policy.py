@@ -44,7 +44,8 @@ from smartpm.supply import license_problems
 from smartpm.versions import compare_versions
 
 KNOWN_KEYS = {"version", "ecosystems", "packages", "min_verdict", "max_age_days", "min_age_days", "versions", "sources", "description",
-              "cooldown_days", "licenses", "npm_scripts", "dashboard", "block_vulnerabilities"}
+              "cooldown_days", "licenses", "npm_scripts", "dashboard", "block_vulnerabilities",
+              "block_new_publisher"}
 #: block_vulnerabilities values -> the lowest advisory severity that is refused.
 VULN_THRESHOLDS = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW", "any": "UNKNOWN"}
 CONSTRAINT_RE = re.compile(r"^\s*(==|!=|>=|<=|>|<|=)?\s*([A-Za-z0-9][A-Za-z0-9._+\-~:]*)\s*$")
@@ -76,6 +77,8 @@ class Policy:
     npm_scripts: str = "block"  # block | allow
     #: Refuse versions with a known vulnerability this severe or worse: critical | high | medium | low | any.
     block_vulnerabilities: str | None = None
+    #: Refuse versions published by someone new to the package (npm), or from an archived repository.
+    block_new_publisher: bool = False
     allow_scripts: list[str] = field(default_factory=list)
     #: Central dashboard every machine joins on its first smartpm command: {"server", "join_code", "cafile"}.
     dashboard: dict[str, str] | None = None
@@ -145,7 +148,16 @@ class Policy:
             reasons += self.check_version(ecosystem, name, target)
         reasons += license_problems(facts.license, self.allow_licenses, self.deny_licenses, self.unknown_license)
         reasons += self.vulnerability_problems(report)
+        reasons += self.maintainer_problems(report)
         return reasons
+
+    def maintainer_problems(self, report: Any) -> list[str]:
+        """With ``block_new_publisher``: the maintainer CAUTION signals become refusals."""
+        if not self.block_new_publisher:
+            return []
+        from smartpm.maintainers import cautions
+
+        return [f"Policy block_new_publisher: {s['text']}" for s in cautions(getattr(report, 'maintainer', None))]
 
     def vulnerability_problems(self, report: Any) -> list[str]:
         """Known vulnerabilities at or above ``block_vulnerabilities`` (malware always counts)."""
@@ -175,6 +187,7 @@ class Policy:
             "licenses": {"allow": self.allow_licenses, "deny": self.deny_licenses, "unknown": self.unknown_license},
             "npm_scripts": {"default": self.npm_scripts, "allow": self.allow_scripts},
             "block_vulnerabilities": self.block_vulnerabilities,
+            "block_new_publisher": self.block_new_publisher,
             "dashboard": {"server": self.dashboard["server"],
                           "join_code": "set" if self.dashboard.get("join_code") else "not set (joins by license)"}
                          if self.dashboard else None,
@@ -294,6 +307,11 @@ def from_data(data: Any, source: str) -> Policy:
     if not isinstance(scripts, dict) or set(scripts) - {"default", "allow"} or str(scripts.get("default", "block")).lower() not in ("allow", "block"):
         raise SmartpmError(f"Policy {source}: npm_scripts is 'block', 'allow', or {{default: block, allow: [npm:esbuild]}}.")
     p.npm_scripts = str(scripts.get("default", "block")).lower()
+    newpub = data.get("block_new_publisher")
+    if newpub is not None:
+        if not isinstance(newpub, bool):
+            raise SmartpmError(f"Policy {source}: block_new_publisher is true or false.")
+        p.block_new_publisher = newpub
     block = data.get("block_vulnerabilities")
     if block is not None:
         if str(block).lower() not in VULN_THRESHOLDS:

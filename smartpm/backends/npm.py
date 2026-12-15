@@ -136,7 +136,26 @@ def facts_from_doc(doc: dict, downloads: int | None) -> PackageFacts:
         release_dates={v: str(t)[:10] for v, t in times.items() if v not in ("created", "modified") and v in (doc.get("versions") or {})} or None,
         install_scripts=has_install_scripts(latest_meta) if latest_meta else None,
         **npm_requirements(doc.get("versions") or {}),
+        **npm_people(doc),
     )
+
+
+def npm_people(doc: dict) -> dict:
+    """Who published each version, each version's maintainers, the current maintainers, the repository."""
+    pubs: dict[str, str] = {}
+    vmaint: dict[str, list[str]] = {}
+    for v, meta in (doc.get("versions") or {}).items():
+        if not isinstance(meta, dict):
+            continue
+        user = meta.get("_npmUser")
+        if isinstance(user, dict) and user.get("name"):
+            pubs[v] = str(user["name"])
+        names = [m.get("name") for m in meta.get("maintainers") or [] if isinstance(m, dict) and m.get("name")]
+        if names:
+            vmaint[v] = names
+    current = [m.get("name") for m in doc.get("maintainers") or [] if isinstance(m, dict) and m.get("name")]
+    return {"publishers": pubs or None, "version_maintainers": vmaint or None,
+            "maintainers": current or None, "repository": repository_url(doc)}
 
 
 def npm_requirements(versions: dict) -> dict:

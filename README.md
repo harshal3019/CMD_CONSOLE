@@ -129,6 +129,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm info <ref>` | Registry details, installed version, available versions |
 | `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK): risk 0-100, every known vulnerability with severity, CVSS and fixed version, and the impact on this machine |
 | `smartpm scan [-e eco] [--fail-on LEVEL]` | Check every installed package against known vulnerabilities (OSV): worst first, impact here and the exact fix command; `--fail-on high` exits 2 for scripts/CI |
+| `smartpm scan --maintainers` | Installed npm and Python packages with maintainer warnings (new publisher, archived repository) |
 | `smartpm scan --fix [--level LEVEL] [--dry-run]` | Upgrade each vulnerable package to its fixed version (plan first, asks), each one checked and undone if it breaks |
 | `smartpm install <ref>... [--dry-run] [--force] [--cooldown N] [--allow-scripts]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
 | `smartpm uninstall <ref>...` | Remove; for apps, lists what the install left behind |
@@ -336,6 +337,7 @@ versions:
   "pypi:requests": ">=2.31,<3"
 cooldown_days: 7                  # skip releases younger than this (default 7; 0 = off)
 block_vulnerabilities: high       # refuse versions with a known vulnerability of this level or worse
+block_new_publisher: true         # refuse a version from a new publisher (npm) or an archived repository
                                   # (critical | high | medium | low | any); --force cannot override it
 licenses:
   deny: ["GPL-*", "AGPL-*"]       # SPDX globs; "MIT OR GPL-3.0" passes (usable under MIT)
@@ -636,11 +638,27 @@ the same bug) are merged.
 | Name close to a popular package (established) | CAUTION |
 | Known vulnerabilities (low / medium / high) in the target version | CAUTION, with the fixed version |
 | New **and** rarely used **and** runs install scripts (a common malware pattern) | CAUTION |
+| The version was published by someone new to the package (npm), when earlier releases came from one or two people | CAUTION |
+| Its GitHub repository is archived | CAUTION |
 | First published < 30 days ago, < 500 weekly downloads, deprecated/yanked | CAUTION |
 | Registry unreachable | CAUTION ("unknown", never assumed safe) |
 
 BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`). A policy
 `block_vulnerabilities` limit cannot be overridden.
+
+**Who publishes it? (maintainer risk)** Several big supply-chain attacks had no CVE when they
+happened: the package was handed to a stranger (event-stream, 2018) or the maintainer's account was
+taken over (ua-parser-js, 2021). npm records who published every version, so smartpm compares the
+publisher of the version to install with the publishers of the 20 releases before it. A new name,
+when those releases came from one or two people, is CAUTION (risk +25); publishing from CI (npm
+trusted publishing) and teams with many publishers are notes only. A GitHub repository that is
+archived is CAUTION (+15); a deleted repository, no release for 2+ years, new maintainers in this
+version and a single maintainer are notes shown by `smartpm check`. PyPI does not say who uploaded a
+version, so Python packages get the repository and release-age signals. Repository status comes
+from the GitHub API and is cached for a day (60 requests an hour without `GITHUB_TOKEN`; when the
+limit is reached the status is "unknown", never a warning). `smartpm scan --maintainers` checks the
+installed npm and Python packages. Policy `block_new_publisher: true` turns the CAUTION signals into
+refusals. These are warning signs, not proof: maintainers change for good reasons too.
 
 **How bad is it here?** `smartpm check` shows, for every advisory, its severity (from the advisory,
 otherwise from the CVSS v3 score that smartpm computes from the vector), the CVSS score and the

@@ -113,6 +113,14 @@ class PackageFacts:
     files: dict[str, list[str]] | None = None
     #: version -> {"os": [...], "cpu": [...]} an npm package is limited to (npm os/cpu fields).
     platforms: dict[str, dict[str, list[str]]] | None = None
+    #: version -> who published it (npm records the account per version).
+    publishers: dict[str, str] | None = None
+    #: version -> its maintainer list (npm).
+    version_maintainers: dict[str, list[str]] | None = None
+    #: Current maintainers (npm).
+    maintainers: list[str] | None = None
+    #: Source repository URL.
+    repository: str | None = None
 
 
 @dataclass

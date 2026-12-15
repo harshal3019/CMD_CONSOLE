@@ -413,6 +413,8 @@ Exact versions you ask for (`pip:requests@2.31.0`) are never changed by the cool
 | A **critical** vulnerability in the version to install | BLOCK (`--force` overrides) |
 | High / medium / low vulnerabilities | CAUTION: smartpm asks first and shows the fixed version |
 | New, rarely used **and** runs install scripts | CAUTION (a common malware pattern) |
+| A new publisher for this version (npm) | CAUTION: "published by X, but the releases before it by Y" |
+| Its GitHub repository is archived | CAUTION: nobody fixes it any more |
 | Nothing found | ALLOW |
 
 `smartpm check <pkg>` shows the details: every advisory with its severity, CVSS score and fixed
@@ -433,6 +435,32 @@ smartpm scan --fix --level high         # only high and critical
 `scan --fix` installs the fixed version of each package, one by one, with the same checks as an
 upgrade: a fixed version that breaks something here is undone and listed as "rolled back".
 Packages without a fixed version (and known malware) are listed with the command to remove them.
+
+### Who publishes it? (maintainer risk)
+
+Some attacks change the people, not the code: a package handed to a stranger (event-stream, 2018),
+or a maintainer's account taken over (ua-parser-js, 2021). There was no CVE at the time, so a
+vulnerability check cannot see them. smartpm looks at who publishes the package:
+
+```text
+> smartpm check npm:event-stream@3.3.5
+CAUTION  npm:event-stream   risk 40/100
+  - 3.3.5 was published by 'right9ctrl', but the 18 release(s) before it by 'dominictarr':
+    a new publisher. Check that the hand-over is genuine (event-stream was taken over like this in 2018).
+  - Its source repository github.com/dominictarr/event-stream is archived (read-only): nobody fixes it any more.
+  Maintainers: published by right9ctrl; repository dominictarr/event-stream (archived)
+```
+
+- npm packages: the publisher of each version is compared with the 20 releases before it. Publishing
+  from CI (GitHub Actions) and big teams are only notes.
+- Python packages: PyPI does not say who uploaded a version, so only the repository (archived or
+  deleted) and "no release for 2+ years" are checked.
+- `smartpm scan --maintainers` checks what is already installed. Without a GitHub token only 40
+  repositories are checked per run (GitHub allows 60 requests an hour); set `GITHUB_TOKEN` for all.
+- Policy `block_new_publisher: true` refuses such versions instead of asking.
+
+These are warning signs, not proof: maintainers change for good reasons too. Read the reason, look
+at the package's page, then decide.
 
 Covered: Python, Node.js, Rust, Go, Ruby, .NET and PHP packages (data from osv.dev). winget, Scoop,
 Chocolatey and Linux system packages have no public advisory database and are shown as
@@ -744,6 +772,7 @@ packages:
 min_verdict: ALLOW            # refuse CAUTION too, not only BLOCK
 cooldown_days: 7
 block_vulnerabilities: high   # refuse versions with a high or critical vulnerability (cannot be forced)
+block_new_publisher: true     # refuse a version from a new publisher or an archived repository
 licenses:
   deny: ["GPL-*", "AGPL-*"]
 ```

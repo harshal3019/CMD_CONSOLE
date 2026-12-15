@@ -1,0 +1,129 @@
+{
+ "name": "event-stream",
+ "dist-tags": {
+  "latest": "4.0.1"
+ },
+ "maintainers": [
+  {
+   "name": "npm"
+  }
+ ],
+ "repository": {
+  "type": "git",
+  "url": "git://github.com/dominictarr/event-stream.git"
+ },
+ "description": "construct pipes of streams of events",
+ "time": {
+  "modified": "2022-11-08T10:38:35.230Z",
+  "created": "2011-08-22T05:26:46.363Z",
+  "3.3.0": "2015-03-06T10:58:40.308Z",
+  "3.3.1": "2015-05-06T02:59:08.992Z",
+  "3.3.2": "2015-10-16T04:25:40.139Z",
+  "3.3.3": "2016-06-18T23:39:10.007Z",
+  "3.3.4": "2016-07-17T07:24:09.767Z",
+  "3.3.5": "2018-09-05T05:27:47.219Z",
+  "4.0.0": "2018-09-16T11:20:20.938Z",
+  "4.0.1": "2018-09-29T06:55:49.107Z"
+ },
+ "versions": {
+  "3.3.0": {
+   "name": "event-stream",
+   "version": "3.3.0",
+   "_npmUser": {
+    "name": "dominictarr"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    }
+   ]
+  },
+  "3.3.1": {
+   "name": "event-stream",
+   "version": "3.3.1",
+   "_npmUser": {
+    "name": "dominictarr"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    }
+   ]
+  },
+  "3.3.2": {
+   "name": "event-stream",
+   "version": "3.3.2",
+   "_npmUser": {
+    "name": "dominictarr"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    }
+   ]
+  },
+  "3.3.3": {
+   "name": "event-stream",
+   "version": "3.3.3",
+   "_npmUser": {
+    "name": "dominictarr"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    }
+   ]
+  },
+  "3.3.4": {
+   "name": "event-stream",
+   "version": "3.3.4",
+   "_npmUser": {
+    "name": "dominictarr"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    }
+   ]
+  },
+  "3.3.5": {
+   "name": "event-stream",
+   "version": "3.3.5",
+   "_npmUser": {
+    "name": "right9ctrl"
+   },
+   "maintainers": [
+    {
+     "name": "dominictarr"
+    },
+    {
+     "name": "right9ctrl"
+    }
+   ]
+  },
+  "4.0.0": {
+   "name": "event-stream",
+   "version": "4.0.0",
+   "_npmUser": {
+    "name": "right9ctrl"
+   },
+   "maintainers": [
+    {
+     "name": "right9ctrl"
+    }
+   ]
+  },
+  "4.0.1": {
+   "name": "event-stream",
+   "version": "4.0.1",
+   "_npmUser": {
+    "name": "right9ctrl"
+   },
+   "maintainers": [
+    {
+     "name": "right9ctrl"
+    }
+   ]
+  }
+ }
+}

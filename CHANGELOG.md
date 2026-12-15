@@ -2,6 +2,16 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Maintainer risk in the safety check: a version published by someone new to an npm package
+  (the 20 releases before it came from one or two other people) is CAUTION; an archived GitHub
+  repository is CAUTION. `smartpm check` also notes CI publishing, new maintainers, a deleted
+  repository, no release for 2+ years and a single maintainer. PyPI: repository and release age.
+- `smartpm scan --maintainers`: the same for installed npm and Python packages.
+- Policy `block_new_publisher: true`.
+
 ## 0.1.13 - 2026-12-15
 
 ### Added

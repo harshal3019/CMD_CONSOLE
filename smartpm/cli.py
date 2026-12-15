@@ -194,6 +194,16 @@ def print_safety(name: str, report: SafetyReport, details: bool = False) -> None
         console.print(f"  Impact on this machine: [{IMPACT_STYLE.get(lvl, 'yellow')}]{lvl.upper()}[/{IMPACT_STYLE.get(lvl, 'yellow')}]")
         for point in report.impact["points"]:
             console.print(f"    - {point}", markup=False)
+    notes = [sig for sig in (report.maintainer or {}).get("signals", []) if sig["level"] == "note"]
+    m = report.maintainer or {}
+    if details and (m.get("publisher") or m.get("repo") or notes):
+        who = f"published by {m['publisher']}" if m.get("publisher") else ""
+        repo = m.get("repo") or {}
+        state = "archived" if repo.get("archived") else "gone" if repo.get("missing") else "active" if repo else ""
+        bits = [b for b in (who, f"repository {repo.get('repo')} ({state})" if repo else "") if b]
+        console.print("  Maintainers: " + ("; ".join(bits) if bits else "no publisher data"), markup=False)
+        for sig in notes:
+            console.print(f"    - {sig['text']}", markup=False, style="dim")
     if report.policy:
         console.print("[red]POLICY BLOCK[/red]")
         for reason in report.policy:
@@ -593,7 +603,7 @@ def check(ref: str, project: bool = PROJECT_OPT) -> None:
     if STATE["json"]:
         emit_json({"ref": f"{backend.name}:{name}", "verdict": report.verdict, "reasons": report.reasons,
                    "policy": report.policy, "risk": report.risk, "impact": report.impact,
-                   "advisories": report.advisories, "facts": report.facts})
+                   "advisories": report.advisories, "maintainer": report.maintainer, "facts": report.facts})
     else:
         print_safety(f"{backend.name}:{name}", report, details=True)
     if report.verdict is Verdict.BLOCK or report.policy:
@@ -1687,6 +1697,8 @@ def scan_cmd(
     level: str = typer.Option("low", "--level", help="With --fix: only packages whose worst advisory is this severe or "
                                                      "worse: critical, high, medium or low."),
     dry_run: bool = typer.Option(False, "--dry-run", help="With --fix: show the plan only."),
+    maintainers_: bool = typer.Option(False, "--maintainers", help="Instead: who publishes the installed npm and "
+                                                                   "Python packages (new publisher, archived repository)."),
     verify: bool = VERIFY_OPT,
     test: Optional[str] = TEST_OPT,
     no_rollback: bool = NO_ROLLBACK_OPT,
@@ -1699,6 +1711,9 @@ def scan_cmd(
             raise SmartpmError(f"{opt} takes one of: {', '.join(SCAN_LEVELS)}")
     engine = engine_factory()
     notify = None if STATE["json"] else (lambda m: err_console.print(m, style="dim", markup=False))
+    if maintainers_:
+        scan_maintainers(engine, ecos(eco), notify)
+        return
     result = vulnscan.scan(engine, ecos(eco), notify)
     updatecheck.remember_scan(result)
     failed = bool(fail_on) and any(vulns.LEVELS.index(i["worst"]) >= vulns.LEVELS.index(fail_on.upper())
@@ -1731,6 +1746,31 @@ def scan_cmd(
             console.print(f"{e}: {err}", style="dim", markup=False, soft_wrap=True)
     if failed:
         raise typer.Exit(EXIT_BLOCKED)
+
+
+def scan_maintainers(engine: Engine, eco: list[str] | None, notify) -> None:
+    """``smartpm scan --maintainers``: installed packages with a maintainer CAUTION signal."""
+    from smartpm import maintainers
+
+    result = maintainers.scan(engine, eco, notify)
+    if STATE["json"]:
+        emit_json(result)
+        return
+    if not result["items"]:
+        console.print(f"[green]No maintainer warnings[/green] in {result['scanned']} installed npm and Python packages.")
+    else:
+        console.print(f"{result['flagged']} of {result['scanned']} installed packages have maintainer warnings:", markup=False)
+        table = make_table("Package", "Installed", "Why")
+        for i in result["items"]:
+            table.add_row(i["ref"], i["version"], " ".join(s["text"] for s in i["signals"]))
+        console.print(table)
+        console.print("These are warning signs, not proof. Details of one: smartpm check <ref>@<installed version>",
+                      style="dim", markup=False)
+    if result["github_skipped"]:
+        console.print(f"{result['github_skipped']} repositories were not checked (GitHub allows 60 requests an hour "
+                      "without a token). Set GITHUB_TOKEN to check them all.", style="dim", markup=False, soft_wrap=True)
+    for e, err in result["errors"].items():
+        console.print(f"{e}: {err}", style="dim", markup=False, soft_wrap=True)
 
 
 def scan_fix(engine: Engine, result: dict, level: str, dry_run: bool, failed: bool) -> None:

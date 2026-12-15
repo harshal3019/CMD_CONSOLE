@@ -49,6 +49,8 @@ class SafetyReport:
     impact: dict | None = None
     #: 0-100: the worst advisory's CVSS (x10) plus the other risk signals.
     risk: int = 0
+    #: Maintainer risk (smartpm.maintainers.assess): publisher, repository, signals.
+    maintainer: dict | None = None
 
 
 def load_popular() -> dict[str, list[str]]:
@@ -118,6 +120,7 @@ def evaluate(
     advisories: list[Advisory] | None = None,
     context: dict | None = None,
     ref: str | None = None,
+    maintainer: dict | None = None,
 ) -> SafetyReport:
     """Pure verdict logic over already-collected facts.
 
@@ -190,6 +193,12 @@ def evaluate(
     elif facts.vulnerabilities is None and facts.exists:
         reasons.append("Vulnerability data: unknown.")
 
+    for signal in (maintainer or {}).get("signals", []):
+        if signal["level"] == "caution":
+            raise_to(Verdict.CAUTION)
+            reasons.append(signal["text"])
+            extra += 25 if signal["key"] == "new-publisher" else 15
+
     if verdict is Verdict.ALLOW and not [r for r in reasons if "unknown" not in r]:
         reasons.insert(0, "Exists in registry; no risk signals found.")
     ctx = context or {}
@@ -199,7 +208,7 @@ def evaluate(
     risk = vulns.risk_score(advs, extra)
     if not advs and facts.vulnerabilities:
         risk = max(risk, 100 if any(v.startswith("MAL-") for v in facts.vulnerabilities) else 50)
-    return SafetyReport(verdict, reasons, facts, advisories=advs, impact=effect, risk=risk)
+    return SafetyReport(verdict, reasons, facts, advisories=advs, impact=effect, risk=risk, maintainer=maintainer)
 
 
 def _vulnerability_reasons(advisories: list[Advisory], ref: str, raise_to, reasons: list[str]) -> None:
@@ -256,8 +265,16 @@ class SafetyChecker:
                 facts.vulnerabilities = sorted(set((facts.vulnerabilities or []) + ids))
         elif facts.exists and backend.osv_ecosystem:
             facts.vulnerabilities = None
+        maintainer = None
+        if facts.exists:
+            from smartpm import maintainers
+
+            try:
+                maintainer = maintainers.assess(self.http, facts, target)
+            except Exception:
+                maintainer = None
         return evaluate(name, facts, self.popular.get(backend.name, []), advisories=advisories,
-                        context=self.context(backend), ref=f"{backend.name}:{name}")
+                        context=self.context(backend), ref=f"{backend.name}:{name}", maintainer=maintainer)
 
     @staticmethod
     def context(backend: Backend) -> dict:

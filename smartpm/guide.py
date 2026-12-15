@@ -348,6 +348,13 @@ admin terminal, and which version fixes it.
     smartpm scan --fix --dry-run        # the fix plan: each package -> its fixed version
     smartpm scan --fix                  # do it (asks first); a fix that breaks a package is undone
     smartpm scan --fix --level high     # only high and critical
+    smartpm scan --maintainers          # who publishes what is installed (new publisher, archived)
+
+**Who publishes it?** A version published by someone new to an npm package (the releases
+before it came from one or two other people) is CAUTION: that is how event-stream was taken
+over in 2018. An archived GitHub repository is CAUTION too. `smartpm check` also notes a
+deleted repository, no release for 2+ years, new maintainers and a single maintainer. Policy
+`block_new_publisher: true` refuses them. Warning signs, not proof.
 
 `smartpm scan` covers Python, npm, Rust, Ruby, PHP, Go and .NET packages (the managers with a
 public vulnerability database); winget, Scoop and Chocolatey apps cannot be scanned. It also runs
@@ -570,7 +577,7 @@ ALIASES = {
     "setup": "project", "hardware": "project", "gpu": "project",
     "export": "machine", "apply": "machine", "bundle": "machine", "offline": "machine",
     "policy": "safety", "audit": "safety", "sbom": "safety", "security": "safety",
-    "scan": "safety", "vulnerability": "safety", "vulnerabilities": "safety", "cve": "safety", "malware": "safety",
+    "scan": "safety", "vulnerability": "safety", "vulnerabilities": "safety", "cve": "safety", "malware": "safety", "maintainer": "safety", "maintainers": "safety", "publisher": "safety",
     "claude": "ai", "llm": "ai", "explain": "ai",
     "serve": "jarvis", "voice": "jarvis", "api": "jarvis",
     "server": "team", "join": "team", "report": "team", "link": "team", "usage": "team", "fleet": "team",

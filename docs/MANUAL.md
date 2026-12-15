@@ -345,12 +345,39 @@ These are on by default; you don't need to do anything.
 
 | Feature | What it does | How to change it |
 |---|---|---|
-| Safety check | Every install is checked first: package age, downloads, look-alike names of popular packages (typosquatting). BLOCK stops the install. | `--force` installs anyway (not recommended) |
+| Safety check | Every install is checked first: package age, downloads, look-alike names of popular packages (typosquatting), known malware, and known vulnerabilities of the exact version. BLOCK stops the install. | `--force` installs anyway (not recommended) |
 | Update cooldown | Releases younger than 7 days are skipped; the newest older release is used. Most malicious releases are pulled within days. | `--cooldown 0` turns it off once; `--cooldown 14` waits longer |
 | npm install scripts | npm packages are installed with their install scripts turned off. | `--allow-scripts` |
 | Checksums | GitHub/URL downloads are checked with SHA256; a mismatch installs nothing. | - |
 
 Exact versions you ask for (`pip:requests@2.31.0`) are never changed by the cooldown.
+
+### Known vulnerabilities: is it dangerous here?
+
+| What smartpm finds | Result |
+|---|---|
+| Malware advisory, or a package that does not exist | BLOCK |
+| A **critical** vulnerability in the version to install | BLOCK (`--force` overrides) |
+| High / medium / low vulnerabilities | CAUTION: smartpm asks first and shows the fixed version |
+| New, rarely used **and** runs install scripts | CAUTION (a common malware pattern) |
+| Nothing found | ALLOW |
+
+`smartpm check <pkg>` shows the details: every advisory with its severity, CVSS score and fixed
+version, a **risk** from 0 to 100, and the **impact on this machine** (none / low / medium / high /
+severe) with the reasons: can it be attacked over the network or only by someone already on this
+PC, what it affects (your data, running code, crashes), is it a program or a library inside your
+own code, global or one project, and are you in an admin terminal.
+
+```text
+smartpm check pip:requests@2.25.0      # CAUTION, risk 61, 4 medium, fixed in 2.33.0, impact LOW
+smartpm scan                            # every installed package, worst first, with fix commands
+smartpm scan --fail-on high             # exit code 2 if anything high or critical (for scripts)
+```
+
+Covered: Python, Node.js, Rust, Go, Ruby, .NET and PHP packages (data from osv.dev). winget, Scoop,
+Chocolatey and Linux system packages have no public advisory database and are shown as
+"not scanned". The daily update check also runs the scan, so any command tells you when installed
+packages are vulnerable, and the central dashboard shows them per machine.
 
 ### Will it install here? (readiness)
 
@@ -656,6 +683,7 @@ packages:
   deny: ["npm:event-stream"]
 min_verdict: ALLOW            # refuse CAUTION too, not only BLOCK
 cooldown_days: 7
+block_vulnerabilities: high   # refuse versions with a high or critical vulnerability (cannot be forced)
 licenses:
   deny: ["GPL-*", "AGPL-*"]
 ```

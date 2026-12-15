@@ -69,4 +69,6 @@ emails removed.
 | `pypi/numpy_trimmed.json` | `https://pypi.org/pypi/numpy/json` (1.26.4, 2.2.6, 2.5.5: some wheels + sdists) | `requires_python`, wheel tags, sdist-only builds, version pick |
 | `npm/packument_eslint_trimmed.json` | `https://registry.npmjs.org/eslint` (8.57.1, 10.17.0) | `engines.node` ranges |
 | `npm/packument_fsevents_trimmed.json` | `https://registry.npmjs.org/fsevents` (2.3.3) | `os: ["darwin"]` block |
+| `osv/query_requests_2.25.0.json`, `osv/query_requests_2.32.3.json`, `osv/query_lodash_4.17.15.json` | `POST https://api.osv.dev/v1/query` for those versions (2026-12-15) | Severity, CVSS, alias merge, fixed version |
+| `osv/querybatch.json` | `POST https://api.osv.dev/v1/querybatch` (requests 2.25.0, lodash 4.17.15, requests 2.32.3) | `smartpm scan` |
 | `npm/outdated_error_enoent.json` | `npm outdated -g --json`, npm 10.9, Windows, no global folder yet (user path shortened to `u`) | npm's error object is not a package |

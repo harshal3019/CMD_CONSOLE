@@ -202,6 +202,8 @@ async function showAll() {
     const offline = ms.filter(m => m.offline && m.last_seen).length;
     const outdated = ms.reduce((a, m) => a + (m.outdated || 0), 0);
     const issues = ms.reduce((a, m) => a + (m.issues || 0), 0);
+    const vulnerable = ms.reduce((a, m) => a + (m.vulnerable || 0), 0);
+    const vulnMachines = ms.filter(m => m.vulnerable).length;
     const withIssues = ms.filter(m => m.issues).length;
     const filter = h("input", { type: "search", placeholder: "Filter by name, user or IP" });
     const body = h("tbody");
@@ -218,6 +220,8 @@ async function showAll() {
           h("td", { class: "num" }, m.installed || 0),
           h("td", { class: "num" }, m.outdated ? h("span", { class: "badge b-warn" }, m.outdated) : "0",
             m.issues ? h("div", {}, h("span", { class: "badge b-bad", title: "updates that would not run on this machine" }, m.issues + " issue" + (m.issues > 1 ? "s" : ""))) : null,
+            m.vulnerable ? h("div", {}, h("span", { class: "badge " + (m.vulnerable_worst === "critical" || m.vulnerable_worst === "high" ? "b-bad" : "b-warn"),
+              title: "installed packages with known vulnerabilities (worst: " + m.vulnerable_worst + ")" }, m.vulnerable + " vulnerable")) : null,
             m.smartpm_update ? h("div", {}, h("span", { class: "badge b-info", title: "a newer smartpm is available" }, "smartpm " + m.smartpm_update)) : null),
           h("td", { class: "muted" }, m.last_seen ? ago(m.last_seen) : "no report yet",
             m.offline && m.last_seen ? h("div", {}, h("span", { class: "badge b-bad" }, "offline")) : null))));
@@ -230,7 +234,8 @@ async function showAll() {
       h("div", { class: "stats" }, stat("Machines", ms.length, offline ? offline + " offline (no report for 3+ days)" : "all reporting"),
         stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
         stat("Updates waiting", outdated, "across all machines"),
-        stat("Update issues", issues, issues ? withIssues + " machine" + (withIssues > 1 ? "s" : "") + ": updates that would not run there" : "none found")),
+        stat("Update issues", issues, issues ? withIssues + " machine" + (withIssues > 1 ? "s" : "") + ": updates that would not run there" : "none found"),
+        stat("Vulnerable packages", vulnerable, vulnerable ? "on " + vulnMachines + " machine" + (vulnMachines > 1 ? "s" : "") + " (known advisories)" : "none known")),
       h("div", { class: "panel" }, h("h2", {}, "All machines", h("small", {}, "click one for details")),
         h("div", { class: "toolbar" }, filter),
         h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Machine", "User", "IP address"].map(t => h("th", {}, t)),
@@ -373,6 +378,17 @@ function draw(m) {
       }))))
       : h("div", { class: "empty" }, "Everything is up to date."));
 
+  const scan = upd.scan || {};
+  const sevBadge = lv => h("span", { class: "badge " + (lv === "critical" || lv === "high" || lv === "severe" ? "b-bad" : lv === "medium" ? "b-warn" : "b-mute") }, lv);
+  const vulnPanel = h("div", { class: "panel" }, h("h2", {}, "Known vulnerabilities",
+      h("small", {}, scan.checked ? (scan.vulnerable || 0) + " of " + (scan.scanned || 0) + " packages - checked " + String(scan.checked).replace("T", " ").slice(0, 16) + " UTC" : "not scanned yet")),
+    (scan.items || []).length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Installed"),
+        h("th", {}, "Worst"), h("th", {}, "Advisories"), h("th", {}, "Impact here"), h("th", {}, "Fix"))),
+      h("tbody", {}, scan.items.map(i => h("tr", {}, h("td", {}, i.ref), h("td", { class: "mono" }, i.version),
+        h("td", {}, i.malicious ? sevBadge("critical") : sevBadge(String(i.worst || "").toLowerCase())), h("td", {}, i.counts),
+        h("td", {}, sevBadge(i.impact || "-")), h("td", {}, i.fix_command ? h("code", {}, i.fix_command) : h("span", { class: "muted" }, "no fixed version yet")))))))
+      : h("div", { class: "empty" }, scan.checked ? "No known vulnerabilities in the scanned packages." : "The machine has not run a vulnerability scan yet (it runs with the daily update check, or: smartpm scan)."));
+
   const hist = r.history || [];
   const changes = h("div", { class: "panel" }, h("h2", {}, "Recent changes by smartpm"),
     hist.length ? h("table", {}, h("tbody", {}, hist.map(x => h("tr", {}, h("td", { class: "muted" }, String(x.when || "").replace("T", " ").slice(0, 16)),
@@ -386,7 +402,7 @@ function draw(m) {
       g.version ? h("div", { class: "muted" }, g.version) : null))),
     Object.keys(r.errors || {}).length ? h("div", { class: "note" }, "Could not read: " + Object.entries(r.errors).map(([k, v]) => k + " (" + v + ")").join("; ")) : null);
 
-  main.replaceChildren(head, stats, load, usage, h("div", { class: "cols" }, inst, ups), changes, mgrs);
+  main.replaceChildren(head, stats, load, usage, vulnPanel, h("div", { class: "cols" }, inst, ups), changes, mgrs);
 }
 
 document.getElementById("logout").addEventListener("click", async () => {

@@ -136,7 +136,15 @@ def check(engine: Engine, http: Any = None) -> dict[str, Any]:
         latest = selfupdate.latest_version(http or engine.registry.http)
     except Exception:
         pass
+    scan_part = None
+    try:
+        from smartpm import vulnscan
+
+        scan_part = vulnscan.summary(vulnscan.scan(engine))
+    except Exception:  # offline, or OSV unreachable: keep the last scan
+        scan_part = (load() or {}).get("scan")
     data = {
+        "scan": scan_part,
         "checked": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "updates": sum(1 for i in items if not i["pinned"]),
         "issues": sum(1 for i in items if i["issue"]),
@@ -148,6 +156,17 @@ def check(engine: Engine, http: Any = None) -> dict[str, Any]:
     _save(data)
     _marker("update-check-started").unlink(missing_ok=True)
     return data
+
+
+def remember_scan(result: dict[str, Any]) -> None:
+    """Keep a fresh ``smartpm scan`` result with the daily check (the line and the dashboard use it)."""
+    from smartpm import vulnscan
+
+    data = load()
+    if data is None:
+        return
+    data["scan"] = vulnscan.summary(result)
+    _save(data)
 
 
 def refresh_in_background() -> bool:
@@ -177,6 +196,11 @@ def line(data: dict[str, Any] | None) -> str | None:
     if n:
         parts.append(f"{n} update{'s' if n != 1 else ''} available"
                      + (f", {k} of them won't run on this machine" if k else ""))
+    scan = data.get("scan") or {}
+    if scan.get("vulnerable"):
+        bad = ", ".join(f"{n} {lv}" for lv, n in (scan.get("by_worst") or {}).items() if n and lv in ("critical", "high"))
+        parts.append(f"{scan['vulnerable']} installed package{'s have' if scan['vulnerable'] != 1 else ' has'} "
+                     f"known vulnerabilities{' (' + bad + ')' if bad else ''} - smartpm scan")
     me = data.get("smartpm") or {}
     if me.get("newer") and me.get("latest") and me["latest"] != __version__:
         parts.append(f"smartpm {me['latest']} is out (smartpm self-update)")
@@ -210,6 +234,6 @@ def for_report() -> dict[str, Any] | None:
     if not data:
         return None
     return {"checked": data.get("checked"), "updates": data.get("updates", 0), "issues": data.get("issues", 0),
-            "smartpm": data.get("smartpm"),
+            "smartpm": data.get("smartpm"), "scan": data.get("scan"),
             "problems": [{k: i[k] for k in ("ref", "current", "latest", "issue", "fix")}
                          for i in data["items"] if i.get("issue")][:REPORTED_ISSUES]}

@@ -167,12 +167,29 @@ def ecos(values: Optional[list[str]]) -> list[str] | None:
     return [canonical_ecosystem(v) for v in values] if values else None
 
 
-def print_safety(name: str, report: SafetyReport) -> None:
-    """Human-readable safety report."""
+IMPACT_STYLE = {"none": "green", "low": "green", "medium": "yellow", "high": "red", "severe": "bold red"}
+
+
+def print_safety(name: str, report: SafetyReport, details: bool = False) -> None:
+    """Human-readable safety report. ``details``: every advisory (``smartpm check``), else the worst 3."""
     style = VERDICT_STYLE[report.verdict]
-    console.print(f"[{style}]{report.verdict.value}[/{style}]  {name}")
+    console.print(f"[{style}]{report.verdict.value}[/{style}]  {name}   risk {report.risk}/100")
     for reason in report.reasons:
         console.print(f"  - {reason}", markup=False)
+    if report.advisories:
+        shown = report.advisories if details else report.advisories[:3]
+        table = make_table("Advisory", "Severity", "CVSS", "Fixed in", "What it is")
+        for a in shown:
+            table.add_row(a.id, "MALWARE" if a.malicious else a.severity.lower(), "" if a.score is None else str(a.score),
+                          a.fixed or "no fix yet", a.summary or "-")
+        console.print(table)
+        if len(shown) < len(report.advisories):
+            console.print(f"  ... {len(report.advisories) - len(shown)} more: smartpm check {name}", style="dim", markup=False)
+    if report.impact and report.advisories:
+        lvl = report.impact["level"]
+        console.print(f"  Impact on this machine: [{IMPACT_STYLE.get(lvl, 'yellow')}]{lvl.upper()}[/{IMPACT_STYLE.get(lvl, 'yellow')}]")
+        for point in report.impact["points"]:
+            console.print(f"    - {point}", markup=False)
     if report.policy:
         console.print("[red]POLICY BLOCK[/red]")
         for reason in report.policy:
@@ -548,9 +565,10 @@ def check(ref: str, project: bool = PROJECT_OPT) -> None:
     backend, name, report = engine.check(ref_of(ref, project))
     if STATE["json"]:
         emit_json({"ref": f"{backend.name}:{name}", "verdict": report.verdict, "reasons": report.reasons,
-                   "policy": report.policy, "facts": report.facts})
+                   "policy": report.policy, "risk": report.risk, "impact": report.impact,
+                   "advisories": report.advisories, "facts": report.facts})
     else:
-        print_safety(f"{backend.name}:{name}", report)
+        print_safety(f"{backend.name}:{name}", report, details=True)
     if report.verdict is Verdict.BLOCK or report.policy:
         raise typer.Exit(EXIT_BLOCKED)
 
@@ -1574,6 +1592,53 @@ def usage_cmd(top: int = typer.Option(15, "--top", min=1, max=100, help="How man
                       f"{p['ram_mb']}", str(p["processes"]))
     console.print(table)
     console.print("CPU is the share of the whole machine (all cores = 100%).", style="dim", markup=False)
+
+
+SCAN_LEVELS = ("critical", "high", "medium", "low")
+
+
+@app.command("scan")
+@handle_errors
+def scan_cmd(
+    eco: Optional[list[str]] = typer.Option(None, "--eco", "-e", help="Limit to ecosystem(s)."),
+    fail_on: Optional[str] = typer.Option(None, "--fail-on", help="Exit with code 2 when a vulnerability is this severe "
+                                                                   "or worse: critical, high, medium or low (for scripts)."),
+) -> None:
+    """Known vulnerabilities in the packages already installed here, how much they can affect this machine, and the fix."""
+    from smartpm import updatecheck, vulns, vulnscan
+
+    if fail_on and fail_on.lower() not in SCAN_LEVELS:
+        raise SmartpmError(f"--fail-on takes one of: {', '.join(SCAN_LEVELS)}")
+    notify = None if STATE["json"] else (lambda m: err_console.print(m, style="dim", markup=False))
+    result = vulnscan.scan(engine_factory(), ecos(eco), notify)
+    updatecheck.remember_scan(result)
+    failed = bool(fail_on) and any(vulns.LEVELS.index(i["worst"]) >= vulns.LEVELS.index(fail_on.upper())
+                                   for i in result["items"])
+    if STATE["json"]:
+        emit_json(result | {"failed": failed})
+    else:
+        if not result["items"]:
+            console.print(f"[green]No known vulnerabilities[/green] in {result['scanned']} installed packages.")
+        else:
+            worst = ", ".join(f"{n} {lv}" for lv, n in result["by_worst"].items() if n)
+            console.print(f"{result['vulnerable']} of {result['scanned']} installed packages have known vulnerabilities "
+                          f"(worst per package: {worst}).", markup=False)
+            table = make_table("Package", "Installed", "Worst", "Advisories", "Impact here", "Fix")
+            for i in result["items"]:
+                lvl = i["impact"]["level"]
+                table.add_row(i["ref"], i["version"], "MALWARE" if i["malicious"] else i["worst"].lower(), i["counts"],
+                              f"[{IMPACT_STYLE.get(lvl, 'yellow')}]{lvl}[/{IMPACT_STYLE.get(lvl, 'yellow')}]",
+                              i["fix_command"] or "no fixed version yet")
+            console.print(table)
+            console.print("Details of one: smartpm check <ref>@<installed version>.  Upgrade all: smartpm upgrade --all --dry-run",
+                          style="dim", markup=False)
+        if result["not_scanned"]:
+            console.print(f"Not scanned (no public vulnerability database for them): {', '.join(result['not_scanned'])}.",
+                          style="dim", markup=False, soft_wrap=True)
+        for e, err in result["errors"].items():
+            console.print(f"{e}: {err}", style="dim", markup=False, soft_wrap=True)
+    if failed:
+        raise typer.Exit(EXIT_BLOCKED)
 
 
 @app.command("updates")

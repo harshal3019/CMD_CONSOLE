@@ -384,6 +384,9 @@ def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
         "top": [p["package"] for p in (system.get("packages") or [])[:3]],
         "smartpm": (report.get("smartpm") or {}).get("version"),
         "issues": int((report.get("updates") or {}).get("issues") or 0),
+        "vulnerable": int((((report.get("updates") or {}).get("scan")) or {}).get("vulnerable") or 0),
+        "vulnerable_worst": next((lv for lv, n in ((((report.get("updates") or {}).get("scan")) or {}).get("by_worst") or {}).items()
+                                  if n), None),
         "smartpm_update": ((report.get("updates") or {}).get("smartpm") or {}).get("latest")
         if ((report.get("updates") or {}).get("smartpm") or {}).get("newer") else None,
         "offline": row["last_seen"] is None or (now or time.time()) - row["last_seen"] > OFFLINE_DAYS * 86400,

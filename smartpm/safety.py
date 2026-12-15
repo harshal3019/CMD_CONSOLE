@@ -4,6 +4,16 @@ Signals: the package must exist (catches hallucinated names), must not look
 like a typo of a popular package, should not be brand new or barely used, and
 should have no known vulnerabilities (OSV). Missing data is reported as
 "unknown", never treated as good or bad on its own.
+
+Known vulnerabilities (details in smartpm.vulns):
+
+* reported as MALWARE                     -> BLOCK
+* a CRITICAL advisory (CVSS 9.0 or more)  -> BLOCK, with the version that fixes it
+* any other advisory (high/medium/low)    -> CAUTION, with the version that fixes it
+
+``--force`` overrides a BLOCK; a policy (``block_vulnerabilities``) cannot be
+overridden. Every report also says how much the problems can affect this machine
+(``impact``: none / low / medium / high / severe, with reasons) and a 0-100 ``risk``.
 """
 
 from __future__ import annotations
@@ -13,9 +23,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from importlib import resources
 
+from smartpm import vulns
 from smartpm.backends.base import Backend
 from smartpm.http import Http
 from smartpm.models import PackageFacts, Verdict
+from smartpm.vulns import Advisory
 
 OSV_URL = "https://api.osv.dev/v1/query"
 NEW_PACKAGE_DAYS = 30
@@ -31,6 +43,12 @@ class SafetyReport:
     facts: PackageFacts = field(default_factory=PackageFacts)
     #: Why the organisation policy refuses this package (empty = allowed). Not overridable by --force.
     policy: list[str] = field(default_factory=list)
+    #: Known vulnerabilities of the version that would be installed, merged and worst first (OSV).
+    advisories: list[Advisory] = field(default_factory=list)
+    #: How much they can affect this machine: {"level": none|low|medium|high|severe, "points": [...]}.
+    impact: dict | None = None
+    #: 0-100: the worst advisory's CVSS (x10) plus the other risk signals.
+    risk: int = 0
 
 
 def load_popular() -> dict[str, list[str]]:
@@ -97,11 +115,20 @@ def evaluate(
     facts: PackageFacts,
     popular: list[str],
     today: date | None = None,
+    advisories: list[Advisory] | None = None,
+    context: dict | None = None,
+    ref: str | None = None,
 ) -> SafetyReport:
-    """Pure verdict logic over already-collected facts."""
+    """Pure verdict logic over already-collected facts.
+
+    ``advisories``: the OSV advisories of the version to install (None = only the ids in
+    ``facts.vulnerabilities`` are known). ``context``: {"kind", "scope", "admin"} of this machine,
+    for the impact. ``ref``: "eco:name" for fix commands.
+    """
     today = today or date.today()
     reasons: list[str] = []
     verdict = Verdict.ALLOW
+    extra = 0  # risk points from non-vulnerability signals
 
     def raise_to(v: Verdict) -> None:
         nonlocal verdict
@@ -110,10 +137,12 @@ def evaluate(
             verdict = v
 
     if facts.exists is False:
-        return SafetyReport(Verdict.BLOCK, ["Package does not exist in the registry (typo or hallucinated name)."], facts)
+        return SafetyReport(Verdict.BLOCK, ["Package does not exist in the registry (typo or hallucinated name)."], facts,
+                            risk=100)
     if facts.exists is None:
         raise_to(Verdict.CAUTION)
         reasons.append("Could not reach the registry; existence is unknown.")
+        extra += 20
 
     age = _days_since(facts.first_release, today)
     young = age is not None and age < NEW_PACKAGE_DAYS
@@ -124,21 +153,32 @@ def evaluate(
         if young or unpopular:
             raise_to(Verdict.BLOCK)
             reasons.append(f"Name is very close to popular package '{target}' and is new or rarely used (likely typosquat).")
+            extra += 70
         else:
             raise_to(Verdict.CAUTION)
             reasons.append(f"Name is very close to popular package '{target}'. Did you mean '{target}'?")
+            extra += 30
 
     if young:
         raise_to(Verdict.CAUTION)
         reasons.append(f"First published {age} days ago.")
+        extra += 15
     if unpopular:
         raise_to(Verdict.CAUTION)
         reasons.append(f"Only {facts.downloads} downloads last week.")
+        extra += 10
+    if young and unpopular and facts.install_scripts:
+        raise_to(Verdict.CAUTION)
+        reasons.append("New, rarely used and runs install scripts: a common pattern of malicious packages.")
+        extra += 20
     if facts.deprecated:
         raise_to(Verdict.CAUTION)
         reasons.append("Package or latest release is deprecated/yanked.")
+        extra += 10
 
-    if facts.vulnerabilities:
+    if advisories:
+        _vulnerability_reasons(advisories, ref or name, raise_to, reasons)
+    elif facts.vulnerabilities:
         malicious = [v for v in facts.vulnerabilities if v.startswith("MAL-")]
         if malicious:
             raise_to(Verdict.BLOCK)
@@ -152,7 +192,41 @@ def evaluate(
 
     if verdict is Verdict.ALLOW and not [r for r in reasons if "unknown" not in r]:
         reasons.insert(0, "Exists in registry; no risk signals found.")
-    return SafetyReport(verdict, reasons, facts)
+    ctx = context or {}
+    advs = advisories or []
+    effect = vulns.impact(advs, ctx.get("kind", "app"), ctx.get("scope", "global"), bool(ctx.get("admin"))) \
+        if advisories is not None else None
+    risk = vulns.risk_score(advs, extra)
+    if not advs and facts.vulnerabilities:
+        risk = max(risk, 100 if any(v.startswith("MAL-") for v in facts.vulnerabilities) else 50)
+    return SafetyReport(verdict, reasons, facts, advisories=advs, impact=effect, risk=risk)
+
+
+def _vulnerability_reasons(advisories: list[Advisory], ref: str, raise_to, reasons: list[str]) -> None:
+    malware = [a for a in advisories if a.malicious]
+    if malware:
+        raise_to(Verdict.BLOCK)
+        reasons.append("Reported as MALICIOUS: " + ", ".join(a.id for a in malware[:5]))
+    others = [a for a in advisories if not a.malicious]
+    if not others:
+        return
+    fix, unfixed = vulns.fix_for_all(others)
+    top = others[0]
+    score = f", CVSS {top.score}" if top.score is not None else ""
+    worst = f"Worst: {top.id} ({top.severity.lower()}{score}){': ' + top.summary if top.summary else ''}."
+    if fix:
+        fix_text = f" Fixed in {fix}: smartpm install {ref}@{fix}" + (f" ({unfixed} still unfixed)." if unfixed else ".")
+    else:
+        fix_text = " No fixed version is published yet."
+    critical = [a for a in others if a.severity == "CRITICAL"]
+    if critical:
+        raise_to(Verdict.BLOCK)
+        reasons.append(f"{len(critical)} CRITICAL known vulnerabilit{'y' if len(critical) == 1 else 'ies'} "
+                       f"({len(others)} in all: {vulns.counts(others)}). {worst}{fix_text}")
+    else:
+        raise_to(Verdict.CAUTION)
+        reasons.append(f"{len(others)} known vulnerabilit{'y' if len(others) == 1 else 'ies'} ({vulns.counts(others)}). "
+                       f"{worst}{fix_text}")
 
 
 class SafetyChecker:
@@ -174,10 +248,24 @@ class SafetyChecker:
         if version and version != facts.latest_version:
             # Registry-provided vulns describe the latest release, not this one.
             facts.vulnerabilities = None
+        advisories = None
         if facts.exists and backend.osv_ecosystem and target:
-            osv = osv_vulnerabilities(self.http, backend.osv_ecosystem, name, target)
-            if osv is not None:
-                facts.vulnerabilities = sorted(set((facts.vulnerabilities or []) + osv))
+            advisories = vulns.query(self.http, backend.osv_ecosystem, name, target)
+            if advisories is not None:
+                ids = [i for a in advisories for i in [a.id, *a.aliases]]
+                facts.vulnerabilities = sorted(set((facts.vulnerabilities or []) + ids))
         elif facts.exists and backend.osv_ecosystem:
             facts.vulnerabilities = None
-        return evaluate(name, facts, self.popular.get(backend.name, []))
+        return evaluate(name, facts, self.popular.get(backend.name, []), advisories=advisories,
+                        context=self.context(backend), ref=f"{backend.name}:{name}")
+
+    @staticmethod
+    def context(backend: Backend) -> dict:
+        """What about this machine changes the impact: kind of package, who it is installed for, admin."""
+        from smartpm.platform import is_admin
+
+        try:
+            admin = is_admin()
+        except Exception:
+            admin = False
+        return {"kind": "library" if backend.kind == "library" else "app", "scope": backend.scope, "admin": admin}

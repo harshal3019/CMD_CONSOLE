@@ -2,6 +2,25 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Vulnerability details in `smartpm check` and before every install: each known advisory with
+  severity, CVSS score (v3 computed from the vector) and the first fixed version, duplicates merged;
+  a risk score 0-100; and the impact on this machine (none to severe) with the reasons (attack
+  route, what it affects, program or library, scope, admin terminal) and the fix command.
+- `smartpm scan [--fail-on LEVEL]`: every installed package (PyPI, npm, crates.io, Go, RubyGems,
+  NuGet, Packagist) against OSV, worst first, with fixes. Also part of the daily background check:
+  the notice line mentions vulnerable packages.
+- Central dashboard: "N vulnerable" badge per machine, a "Vulnerable packages" total and a
+  "Known vulnerabilities" list on each machine page.
+- Policy `block_vulnerabilities: critical|high|medium|low|any`.
+- New suspicious-package signal: new, rarely used and runs install scripts -> CAUTION.
+
+### Changed
+- A **critical** known vulnerability in the version to install is now BLOCK (was CAUTION);
+  `--force` overrides it.
+
 ## 0.1.10 - 2026-12-15
 
 ### Added

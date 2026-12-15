@@ -127,7 +127,8 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm find <words> [-e eco] [--limit N]` | Search every available manager at once, best match first, with the exact `smartpm install ...` command for each hit; in a terminal, type a number to install it |
 | `smartpm search <q> [-e eco]` | Search all available ecosystems (raw results per manager) |
 | `smartpm info <ref>` | Registry details, installed version, available versions |
-| `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK) |
+| `smartpm check <ref>` | Safety verdict only (exit 2 on BLOCK): risk 0-100, every known vulnerability with severity, CVSS and fixed version, and the impact on this machine |
+| `smartpm scan [-e eco] [--fail-on LEVEL]` | Check every installed package against known vulnerabilities (OSV): worst first, impact here and the exact fix command; `--fail-on high` exits 2 for scripts/CI |
 | `smartpm install <ref>... [--dry-run] [--force] [--cooldown N] [--allow-scripts]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
 | `smartpm uninstall <ref>...` | Remove |
 | `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N]` | Upgrade; pinned packages are skipped |
@@ -332,6 +333,8 @@ min_age_days: 14                  # first release must be older than this (new-p
 versions:
   "pypi:requests": ">=2.31,<3"
 cooldown_days: 7                  # skip releases younger than this (default 7; 0 = off)
+block_vulnerabilities: high       # refuse versions with a known vulnerability of this level or worse
+                                  # (critical | high | medium | low | any); --force cannot override it
 licenses:
   deny: ["GPL-*", "AGPL-*"]       # SPDX globs; "MIT OR GPL-3.0" passes (usable under MIT)
   allow: ["MIT", "Apache-2.0", "BSD-*", "ISC"]   # if present, only these
@@ -583,20 +586,52 @@ the latest events.
 ## Safety check
 
 Facts come from the registry (PyPI JSON API, npm registry, `winget show`, `scoop info`, `choco info`)
-plus [OSV](https://osv.dev) for PyPI/npm. OSV is queried for the version that will **actually** be
-installed (the requested or latest version), so old advisories do not taint the current release.
+plus [OSV](https://osv.dev) for PyPI, npm, crates.io, Go, RubyGems, NuGet and Packagist. OSV is
+queried for the version that will **actually** be installed (the requested or latest version), so
+old advisories do not taint the current release. Duplicate advisories (a GHSA and a PYSEC entry for
+the same bug) are merged.
 
 | Signal | Verdict |
 |---|---|
 | Package does not exist (typo / hallucinated name) | **BLOCK** |
 | Known-malicious advisory (`MAL-*`) | **BLOCK** |
+| A **critical** known vulnerability in the target version | **BLOCK** |
 | Name within 1-2 edits of a popular package **and** new (<30 days) or rarely downloaded | **BLOCK** |
 | Name close to a popular package (established) | CAUTION |
-| Known vulnerabilities for the target version | CAUTION |
+| Known vulnerabilities (low / medium / high) in the target version | CAUTION, with the fixed version |
+| New **and** rarely used **and** runs install scripts (a common malware pattern) | CAUTION |
 | First published < 30 days ago, < 500 weekly downloads, deprecated/yanked | CAUTION |
 | Registry unreachable | CAUTION ("unknown", never assumed safe) |
 
-BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`).
+BLOCK can be overridden with `--force`. CAUTION asks for confirmation (or `--yes`). A policy
+`block_vulnerabilities` limit cannot be overridden.
+
+**How bad is it here?** `smartpm check` shows, for every advisory, its severity (from the advisory,
+otherwise from the CVSS v3 score that smartpm computes from the vector), the CVSS score and the
+first fixed version, plus two summary numbers:
+
+- **Risk 0-100**: the worst advisory's CVSS score x 10 (malware = 100), plus the other warning
+  signs (typosquat, very new, rarely used, unreachable registry).
+- **Impact on this machine** (none / low / medium / high / severe), worked out from the advisory
+  and this computer, without a model: how it can be attacked (over the network without a click or a
+  login is worse than "someone already on this computer"), what it affects (data, code, crashes),
+  whether it is a program or a library used inside your own code, global or one project, and
+  whether you are in an admin terminal. Each point is listed, with the fix.
+
+```text
+$ smartpm check pip:requests@2.25.0
+CAUTION requests   risk 61/100
+  - 4 known vulnerabilities (4 medium). Worst: GHSA-j8r2-6x86-q33q (medium, CVSS 6.1) ...
+    Fixed in 2.33.0: smartpm install pypi:requests@2.33.0
+Impact on this machine: LOW
+```
+
+**Already installed?** `smartpm scan` checks every installed package of the managers above in one
+OSV request (plus details for the hits), sorted worst first, with the impact here and the exact
+fix command. The daily background check runs it too, so any smartpm command mentions vulnerable
+packages and the central dashboard shows a "N vulnerable" badge and a list per machine.
+winget, Scoop, Chocolatey and system packages have no public advisory database, so they are not
+scanned (listed as "not scanned").
 
 ## Missing package managers are installed first
 

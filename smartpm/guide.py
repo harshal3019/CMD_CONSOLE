@@ -289,10 +289,34 @@ missing and changes nothing that already matches; you can run it again any time.
 
 Works for pip, npm and gh:/url: packages (winget, Scoop and apt can't install from files).
 """),
-    Topic("safety", "How smartpm keeps you safe", "check, cooldown, scripts, readiness, policy, audit, sbom.", """
+    Topic("safety", "How smartpm keeps you safe", "check, scan, vulnerabilities, cooldown, scripts, readiness, policy, audit, sbom.", """
 | Protection | What it does | Change it |
 |---|---|---|
 | Safety check | Every package is checked: does it exist, is the name a look-alike of a popular one, is it new or rarely used, known malware or vulnerabilities | `--force` (not for policy) |
+| Vulnerabilities | Malware or a CRITICAL advisory: BLOCK. Any other known advisory: CAUTION, with the version that fixes it | `--force`; policy `block_vulnerabilities` |
+
+**The verdicts**
+
+| Verdict | When | What happens |
+|---|---|---|
+| ALLOW | Exists, normal name, no known problem | Installs |
+| CAUTION | New or rarely used, look-alike name, deprecated, or known vulnerabilities (high, medium, low) | Asks first |
+| BLOCK | Does not exist, likely typosquat, reported malware, or a CRITICAL vulnerability | Refused (`--force` to override) |
+
+Each report also gives a **risk score (0-100)** and, when there are vulnerabilities, the
+**impact on this machine** (none / low / medium / high / severe) with the reasons: can it be
+attacked over the network or only locally, does someone have to click, can it leak data, run
+code or crash, is it a program or a library, installed for everyone or one project, is this an
+admin terminal, and which version fixes it.
+
+    smartpm check pip:requests@2.25.0   # every advisory, severity, fix, impact here
+    smartpm scan                        # what is ALREADY installed here and is vulnerable
+    smartpm scan --fail-on high         # exit code 2 if anything high or critical (for scripts)
+
+`smartpm scan` covers Python, npm, Rust, Ruby, PHP, Go and .NET packages (the managers with a
+public vulnerability database); winget, Scoop and Chocolatey apps cannot be scanned. It also runs
+with the daily update check, so the "updates available" line and the central dashboard show
+vulnerable packages too.
 | Cooldown | Releases younger than 7 days are skipped | `--cooldown N` |
 | npm scripts | Install scripts don't run | `--allow-scripts` |
 | Readiness | Stops what can't work here (Python/Node version, OS, disk, admin) | `--force` |
@@ -437,7 +461,8 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("search", "Raw search results per manager"),
         ("recommend", "Suggestions for a task (\"pdf editor\")"),
         ("info", "Details of one package"),
-        ("check", "Safety verdict only (ALLOW / CAUTION / BLOCK)"),
+        ("check", "Safety verdict only (ALLOW / CAUTION / BLOCK), vulnerabilities and their impact"),
+        ("scan", "Installed packages with known vulnerabilities, impact here, and the fix"),
     ]),
     ("Install, update, remove", [
         ("install", "Install packages (--dry-run to look first)"),
@@ -508,6 +533,7 @@ ALIASES = {
     "setup": "project", "hardware": "project", "gpu": "project",
     "export": "machine", "apply": "machine", "bundle": "machine", "offline": "machine",
     "policy": "safety", "audit": "safety", "sbom": "safety", "security": "safety",
+    "scan": "safety", "vulnerability": "safety", "vulnerabilities": "safety", "cve": "safety", "malware": "safety",
     "claude": "ai", "llm": "ai", "explain": "ai",
     "serve": "jarvis", "voice": "jarvis", "api": "jarvis",
     "server": "team", "join": "team", "report": "team", "link": "team", "usage": "team", "fleet": "team",

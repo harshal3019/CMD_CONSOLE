@@ -44,7 +44,9 @@ from smartpm.supply import license_problems
 from smartpm.versions import compare_versions
 
 KNOWN_KEYS = {"version", "ecosystems", "packages", "min_verdict", "max_age_days", "min_age_days", "versions", "sources", "description",
-              "cooldown_days", "licenses", "npm_scripts", "dashboard"}
+              "cooldown_days", "licenses", "npm_scripts", "dashboard", "block_vulnerabilities"}
+#: block_vulnerabilities values -> the lowest advisory severity that is refused.
+VULN_THRESHOLDS = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW", "any": "UNKNOWN"}
 CONSTRAINT_RE = re.compile(r"^\s*(==|!=|>=|<=|>|<|=)?\s*([A-Za-z0-9][A-Za-z0-9._+\-~:]*)\s*$")
 VERDICT_RANK = {Verdict.ALLOW: 0, Verdict.CAUTION: 1, Verdict.BLOCK: 2}
 
@@ -72,6 +74,8 @@ class Policy:
     deny_licenses: list[str] = field(default_factory=list)
     unknown_license: str = "allow"  # allow | block
     npm_scripts: str = "block"  # block | allow
+    #: Refuse versions with a known vulnerability this severe or worse: critical | high | medium | low | any.
+    block_vulnerabilities: str | None = None
     allow_scripts: list[str] = field(default_factory=list)
     #: Central dashboard every machine joins on its first smartpm command: {"server", "join_code", "cafile"}.
     dashboard: dict[str, str] | None = None
@@ -140,7 +144,23 @@ class Policy:
         if target and not version:
             reasons += self.check_version(ecosystem, name, target)
         reasons += license_problems(facts.license, self.allow_licenses, self.deny_licenses, self.unknown_license)
+        reasons += self.vulnerability_problems(report)
         return reasons
+
+    def vulnerability_problems(self, report: Any) -> list[str]:
+        """Known vulnerabilities at or above ``block_vulnerabilities`` (malware always counts)."""
+        if not self.block_vulnerabilities:
+            return []
+        from smartpm.vulns import LEVELS
+
+        floor = LEVELS.index(VULN_THRESHOLDS[self.block_vulnerabilities])
+        bad = [a for a in getattr(report, "advisories", None) or [] if a.malicious or LEVELS.index(a.severity) >= floor]
+        if not bad:
+            return []
+        fixes = [a.fixed for a in bad if a.fixed]
+        return [f"Known vulnerabilities at or above the policy limit ({self.block_vulnerabilities}): "
+                + ", ".join(f"{a.id} ({a.severity.lower()})" for a in bad[:5])
+                + (f". A fixed version exists ({max(fixes, key=_vkey)}); install that version." if fixes else ".")]
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -154,10 +174,19 @@ class Policy:
             "cooldown_days": self.cooldown_days,
             "licenses": {"allow": self.allow_licenses, "deny": self.deny_licenses, "unknown": self.unknown_license},
             "npm_scripts": {"default": self.npm_scripts, "allow": self.allow_scripts},
+            "block_vulnerabilities": self.block_vulnerabilities,
             "dashboard": {"server": self.dashboard["server"],
                           "join_code": "set" if self.dashboard.get("join_code") else "not set (joins by license)"}
                          if self.dashboard else None,
         }
+
+
+def _vkey(version: str):
+    from functools import cmp_to_key
+
+    from smartpm.versions import compare_versions
+
+    return cmp_to_key(compare_versions)(version)
 
 
 def source_of(ecosystem: str, name: str) -> str | None:
@@ -265,6 +294,11 @@ def from_data(data: Any, source: str) -> Policy:
     if not isinstance(scripts, dict) or set(scripts) - {"default", "allow"} or str(scripts.get("default", "block")).lower() not in ("allow", "block"):
         raise SmartpmError(f"Policy {source}: npm_scripts is 'block', 'allow', or {{default: block, allow: [npm:esbuild]}}.")
     p.npm_scripts = str(scripts.get("default", "block")).lower()
+    block = data.get("block_vulnerabilities")
+    if block is not None:
+        if str(block).lower() not in VULN_THRESHOLDS:
+            raise SmartpmError(f"Policy {source}: block_vulnerabilities is one of: {', '.join(VULN_THRESHOLDS)}.")
+        p.block_vulnerabilities = str(block).lower()
     p.allow_scripts = [str(x) for x in _list(scripts.get("allow") or [], "npm_scripts.allow")]
     versions = data.get("versions") or {}
     if not isinstance(versions, dict):

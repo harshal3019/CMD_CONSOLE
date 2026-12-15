@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.13 - 2026-12-15
 
 ### Added
 - Install footprint: for every app install smartpm compares the computer before and after and

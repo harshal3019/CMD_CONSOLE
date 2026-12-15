@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.5 - 2026-12-15
 
 ### Added
 - `smartpm help`: a built-in guide in the terminal. `smartpm help` shows the topics and a quick

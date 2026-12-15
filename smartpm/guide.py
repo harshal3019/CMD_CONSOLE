@@ -229,6 +229,23 @@ Finds software installed through two managers (for example git via winget and Sc
     smartpm clean --duplicates --keep winget
 
 Everything removed is recorded; `smartpm rollback` brings a package back.
+
+**What did an installer really do? What did the uninstall leave?**
+
+For every app it installs (winget, Chocolatey, Scoop, GitHub, ...) smartpm compares the
+computer before and after and records the footprint: startup items, services, scheduled tasks,
+ports that started listening, new folders (with size), "Apps & features" entries, PATH entries.
+The install output shows one line; after an uninstall smartpm lists what is still there.
+
+    smartpm footprint                      # every recorded app
+    smartpm footprint winget:Zoom.Zoom     # the details, and what is still present
+    smartpm footprint winget:Zoom.Zoom --clean --dry-run
+    smartpm footprint winget:Zoom.Zoom --clean      # remove the leftovers (asks first)
+
+Only items recorded for that app are removed; folders only when they sit directly in a watched
+folder (Program Files, ProgramData, AppData, your profile). Services need an admin terminal.
+Everything that changed during the install is listed, so another program can show up too.
+Turn recording off with `SMARTPM_NO_FOOTPRINT=1`.
 """),
     Topic("undo", "History and undo", "history, rollback, snapshots, use.", """
 **See every change**
@@ -486,7 +503,8 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Install, update, remove", [
         ("install", "Install packages (--dry-run to look first)"),
         ("upgrade", "Update packages, or --all; a package that breaks is put back"),
-        ("uninstall", "Remove packages"),
+        ("uninstall", "Remove packages (and see what they left behind)"),
+        ("footprint", "What an app install changed here, what an uninstall left, --clean"),
         ("use", "Switch a gh:/url: app to another installed version"),
         ("list", "What is installed"),
         ("updates", "Waiting updates and which won't run here (daily check)"),
@@ -546,7 +564,7 @@ ALIASES = {
     "add": "install", "dry-run": "install", "version": "install",
     "prefix": "names", "prefixes": "names", "reference": "names", "refs": "names", "ecosystems": "names",
     "upgrade": "update", "updates": "update", "notification": "update", "notify": "update", "outdated": "update", "pin": "update", "pins": "update", "unpin": "update",
-    "uninstall": "remove", "delete": "remove", "clean": "remove", "why": "remove", "duplicates": "remove",
+    "uninstall": "remove", "footprint": "remove", "leftovers": "remove", "startup": "remove", "delete": "remove", "clean": "remove", "why": "remove", "duplicates": "remove",
     "rollback": "undo", "history": "undo", "snapshot": "undo", "use": "undo",
     "ui": "dashboard", "browser": "dashboard", "web": "dashboard",
     "setup": "project", "hardware": "project", "gpu": "project",

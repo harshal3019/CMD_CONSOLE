@@ -69,9 +69,13 @@ VERDICT_STYLE = {Verdict.ALLOW: "green", Verdict.CAUTION: "yellow", Verdict.BLOC
 
 def default_engine() -> Engine:
     """Build the real engine (tests replace ``engine_factory``)."""
+    import os
+
     registry = Registry()
-    return Engine(registry, StateDB(db_path()), SafetyChecker(registry.http),
-                  policy=load_policy(registry.http), audit=AuditLog())
+    engine = Engine(registry, StateDB(db_path()), SafetyChecker(registry.http),
+                    policy=load_policy(registry.http), audit=AuditLog())
+    engine.footprints = not os.environ.get("SMARTPM_NO_FOOTPRINT")
+    return engine
 
 
 engine_factory: Callable[[], Engine] = default_engine
@@ -1800,6 +1804,105 @@ def scan_fix(engine: Engine, result: dict, level: str, dry_run: bool, failed: bo
     if STATE["json"]:
         emit_json(base | {"dry_run": False, "results": outcomes, "summary": summary, **({"dashboard": board} if board else {})})
     raise typer.Exit(outcomes_exit(outcomes))
+
+
+@app.command("footprint")
+@handle_errors
+def footprint_cmd(
+    ref: Optional[str] = typer.Argument(None, help="A package installed with smartpm (omit: every recorded one)."),
+    clean: bool = typer.Option(False, "--clean", help="After an uninstall: remove what it left behind (asks first)."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="With --clean: show what would be removed."),
+) -> None:
+    """What an app install changed on this computer (startup items, services, tasks, ports, folders) and what an uninstall left."""
+    from smartpm import footprint
+
+    if ref is None:
+        if clean:
+            raise SmartpmError("Which package?", hint="smartpm footprint <ref> --clean")
+        recs = footprint.all_records()
+        if STATE["json"]:
+            emit_json({"records": [{"ref": r["ref"], "installed": r["installed"], "uninstalled": r.get("uninstalled"),
+                                    "counts": footprint.counts(r["footprint"]), "summary": footprint.summary(r["footprint"]),
+                                    "leftovers": len(r.get("leftovers") or [])} for r in recs]})
+            return
+        if not recs:
+            console.print("No footprints recorded yet. smartpm records one for every app it installs from now on.",
+                          markup=False)
+            return
+        table = make_table("Ref", "Installed (UTC)", "What the install added", "Now")
+        for r in recs:
+            left = r.get("leftovers")
+            now = "installed" if r.get("uninstalled") is None else f"removed, {len(left)} left behind" if left else "removed, clean"
+            table.add_row(r["ref"], short_ts(r["installed"]), footprint.summary(r["footprint"]), now)
+        console.print(table)
+        console.print("Details: smartpm footprint <ref>", style="dim", markup=False)
+        return
+    rec = footprint.load(ref)
+    if rec is None:
+        try:
+            parsed = parse_ref(ref)
+            if parsed.ecosystem:
+                rec = footprint.load(f"{canonical_ecosystem(parsed.ecosystem)}:{parsed.name}")
+        except SmartpmError:
+            pass
+    if rec is None:
+        raise SmartpmError(f"No footprint recorded for {ref}.",
+                           hint="Footprints are recorded for apps smartpm installs (winget, Chocolatey, Scoop, ...). "
+                                "Reinstall it with smartpm to get one. All recorded: smartpm footprint")
+    fp = rec["footprint"]
+    removed = rec.get("uninstalled") is not None
+    items = [{"category": cat, **i} for cat in footprint.CATEGORIES for i in fp.get(cat) or []]
+    present = {(i["category"], i["key"]): footprint.exists(i["category"], i["key"]) for i in items if i["category"] != "ports"}
+    if clean:
+        if not removed:
+            raise SmartpmError(f"{rec['ref']} is still installed; --clean is for what an uninstall left behind.",
+                               hint=f"Uninstall it first: smartpm uninstall {rec['ref']}")
+        left = [i for i in items if present.get((i["category"], i["key"]))]
+        todo = [i for i in left if footprint.removable(i) is None]
+        keep = [(i, footprint.removable(i)) for i in left if footprint.removable(i)]
+        if not STATE["json"]:
+            if not left:
+                console.print(f"Nothing left behind by {rec['ref']}.", markup=False)
+            for i in todo:
+                console.print(f"  remove {footprint.LABELS[i['category']]}: {i['key'].removeprefix('file:')}  {i.get('info') or ''}",
+                              markup=False, soft_wrap=True)
+            for i, why in keep:
+                console.print(f"  keep   {footprint.LABELS[i['category']]}: {i['key'].removeprefix('file:')}  ({why})",
+                              markup=False, style="yellow", soft_wrap=True)
+        results = []
+        if todo and not dry_run and confirm(f"Remove {len(todo)} leftover item(s) of {rec['ref']}?"):
+            for i in todo:
+                ok, msg = footprint.remove(i)
+                results.append({"category": i["category"], "key": i["key"], "ok": ok, "message": msg})
+                if not STATE["json"]:
+                    console.print(f"  {'ok  ' if ok else 'FAIL'} {i['key'].removeprefix('file:')}: {msg}", markup=False,
+                                  style=None if ok else "red", soft_wrap=True)
+            rec["leftovers"] = footprint.leftovers(fp)
+            footprint.update(rec)
+        elif todo and not STATE["json"]:
+            console.print("Dry run: nothing was removed." if dry_run else "Nothing removed.", markup=False)
+        if STATE["json"]:
+            emit_json({"ref": rec["ref"], "dry_run": dry_run, "remove": todo,
+                       "keep": [{**i, "why": why} for i, why in keep], "results": results})
+        raise typer.Exit(EXIT_FAILED if any(not r["ok"] for r in results) else 0)
+    if STATE["json"]:
+        emit_json(rec | {"items": [i | {"present": present.get((i["category"], i["key"]))} for i in items]})
+        return
+    console.print(f"{rec['ref']}: installed {short_ts(rec['installed'])} UTC"
+                  + (" (since uninstalled)" if removed else ""), markup=False)
+    console.print(f"Changed during the install: {footprint.summary(fp)}.", markup=False, soft_wrap=True)
+    if items:
+        table = make_table("What", "Item", "Detail", "Now")
+        for i in items:
+            p = present.get((i["category"], i["key"]))
+            now = "-" if i["category"] == "ports" else "present" if p else "gone" if p is False else "?"
+            table.add_row(footprint.LABELS[i["category"]], i["key"].removeprefix("file:"), i.get("info") or "", now)
+        console.print(table)
+    if removed and any(present.values()):
+        console.print(f"Left behind after the uninstall. Remove: smartpm footprint {rec['ref']} --clean", markup=False,
+                      style="yellow")
+    console.print("Everything that changed on this computer during the install is listed, so another program can "
+                  "show up here too.", style="dim", markup=False, soft_wrap=True)
 
 
 @app.command("updates")

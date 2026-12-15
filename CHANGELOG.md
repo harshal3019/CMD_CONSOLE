@@ -2,6 +2,17 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Install footprint: for every app install smartpm compares the computer before and after and
+  records startup items, services, scheduled tasks, new listening ports, new folders (with size),
+  Apps & features and PATH entries. One summary line after the install.
+- After an uninstall: what the install added that is still there ("left behind").
+- `smartpm footprint [<ref>] [--clean] [--dry-run]`: the records, each item present or gone, and
+  removal of leftovers (only items recorded for that app, folders only directly inside a watched
+  folder; asks first). `SMARTPM_NO_FOOTPRINT=1` turns recording off.
+
 ## 0.1.12 - 2026-12-15
 
 ### Added

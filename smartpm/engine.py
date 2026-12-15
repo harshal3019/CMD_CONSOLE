@@ -43,6 +43,10 @@ class ActionOutcome:
     verify: Any = None
     #: The change failed its checks and was undone.
     rolled_back: bool = False
+    #: What an app install changed on this computer (smartpm.footprint.diff), when recorded.
+    footprint: Any = None
+    #: Recorded footprint items still present after an uninstall.
+    leftovers: Any = None
 
 
 @dataclass
@@ -93,6 +97,8 @@ class Engine:
         self.free_bytes = None
         #: smartpm.verify.Verifier: check upgrades and undo the ones that break (None = off).
         self.verifier = None
+        #: Record what app installs change on this computer (startup items, services, ...).
+        self.footprints = False
 
     # ----- supply-chain settings ----------------------------------------------------
     @property
@@ -316,11 +322,15 @@ class Engine:
                                hint=(f"{fix[0].upper()}{fix[1:]}" if fix else "") +
                                f" (or try anyway: smartpm install {backend.name}:{name} --force)")
         self._prepare(backend, name)
+        watch = self.footprints and before is None and backend.kind == "app"
+        snap = self._snapshot() if watch else None
         outcome = self._verified(backend, name, before, lambda: self._record(
             "install", backend, name, before, backend.install(name, version), expected=want))
+        if snap is not None and outcome.ok and not outcome.skipped:
+            self._footprint(backend, name, snap, outcome)
         outcome.safety = report
         note = self.script_note(backend, name, report.facts)
-        outcome.notes = notes + ([note] if note else [])
+        outcome.notes = notes + ([note] if note else []) + outcome.notes
         return outcome
 
     def install_prepared(self, backend: Backend, name: str, version: str | None, action: Callable[[], OpResult],
@@ -367,7 +377,53 @@ class Engine:
         before = backend.installed_version(name)
         if before is None:
             raise SmartpmError(f"{backend.name}:{name} is not installed.", hint="See what is installed: smartpm list")
-        return self._record("uninstall", backend, name, before, backend.uninstall(name))
+        outcome = self._record("uninstall", backend, name, before, backend.uninstall(name))
+        if outcome.ok and self.footprints:
+            self._leftovers(backend, name, outcome)
+        return outcome
+
+    # ----- install footprint ---------------------------------------------------------------
+    def _snapshot(self):
+        from smartpm import footprint
+
+        try:
+            return footprint.collect(self.registry.runner)
+        except Exception:
+            return None
+
+    def _footprint(self, backend: Backend, name: str, before, outcome: ActionOutcome) -> None:
+        from smartpm import footprint
+
+        try:
+            fp = footprint.diff(before, footprint.collect(self.registry.runner))
+            ref = f"{backend.name}:{name}"
+            footprint.save(ref, outcome.history_id, fp)
+        except Exception:
+            return
+        outcome.footprint = fp
+        outcome.notes.append(f"Changed during the install: {footprint.summary(fp)}. Details: smartpm footprint {ref}")
+
+    def _leftovers(self, backend: Backend, name: str, outcome: ActionOutcome) -> None:
+        from smartpm import footprint
+
+        ref = f"{backend.name}:{name}"
+        rec = footprint.load(ref)
+        if rec is None:
+            return
+        try:
+            left = footprint.leftovers(rec["footprint"], self.registry.runner)
+        except Exception:
+            return
+        rec["uninstalled"] = outcome.history_id
+        rec["leftovers"] = left
+        footprint.update(rec)
+        outcome.leftovers = left
+        if left:
+            what = ", ".join(f"{footprint.LABELS[i['category']]} {i['key'].removeprefix('file:')}" for i in left[:3])
+            outcome.notes.append(f"Left behind ({len(left)}): {what}{' ...' if len(left) > 3 else ''}. "
+                                 f"Remove: smartpm footprint {ref} --clean")
+        else:
+            outcome.notes.append("Nothing left behind from what the install added.")
 
     def upgrade(self, ref: PackageRef) -> ActionOutcome:
         """Upgrade one package to its latest version (pins are respected)."""

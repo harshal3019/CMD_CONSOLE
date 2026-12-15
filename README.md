@@ -131,7 +131,8 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm scan [-e eco] [--fail-on LEVEL]` | Check every installed package against known vulnerabilities (OSV): worst first, impact here and the exact fix command; `--fail-on high` exits 2 for scripts/CI |
 | `smartpm scan --fix [--level LEVEL] [--dry-run]` | Upgrade each vulnerable package to its fixed version (plan first, asks), each one checked and undone if it breaks |
 | `smartpm install <ref>... [--dry-run] [--force] [--cooldown N] [--allow-scripts]` | Safety-check, plan, install; `name@version` installs/downgrades to that version |
-| `smartpm uninstall <ref>...` | Remove |
+| `smartpm uninstall <ref>...` | Remove; for apps, lists what the install left behind |
+| `smartpm footprint [<ref>] [--clean] [--dry-run]` | What an app install changed on this computer (startup items, services, scheduled tasks, listening ports, new folders with size, Apps & features and PATH entries) and what the uninstall left; `--clean` removes the leftovers |
 | `smartpm upgrade <ref>... \| --all [-e eco] [--cooldown N] [--dry-run]` | Upgrade; pinned packages are skipped. Each upgrade is checked (Python: import + `pip check`; npm: commands parse; `--test CMD`: your tests before and after) and put back if it broke; `--no-verify`, `--no-rollback` |
 | `smartpm upgrade <ref>... --explain` | Release notes, breaking changes and affected project files (Claude summary when configured), then asks before upgrading |
 | `smartpm sbom [file] [-e eco] [--licenses]` | Everything installed, all ecosystems, as a CycloneDX 1.6 JSON SBOM |
@@ -435,6 +436,30 @@ installs nothing in that case. Installs go through the engine, so the **policy o
 applies, and history, `rollback` and the audit log work as usual. winget, Scoop, Chocolatey, the Store,
 apt and the other managers cannot install from local files; they are listed as skipped (exit 3) when
 the bundle is made. Dependencies of a bundled package are not subject to the cooldown.
+
+## Install footprint (`smartpm footprint`)
+
+For every app install (any manager whose packages are apps: winget, Microsoft Store, Chocolatey,
+Scoop, GitHub/URL, apt, dnf, pacman, Homebrew casks) smartpm takes a snapshot of this computer
+before and after (about 2 seconds each) and saves the difference in
+`<data dir>/footprints/<ref>.json`:
+
+| Category | Windows | Linux / macOS |
+|---|---|---|
+| Startup items | `Run`/`RunOnce` registry values (HKCU, HKLM, WOW6432Node), Startup folders | `~/.config/autostart`, `/etc/xdg/autostart`, LaunchAgents |
+| Services | Windows services (with start type and status) | systemd unit files, LaunchDaemons |
+| Scheduled tasks | `schtasks /query` | `/etc/cron.d` |
+| Listening ports | New TCP listeners and their process | same |
+| Folders | New folders in Program Files (x86), ProgramData, LocalAppData, LocalAppData\Programs, AppData, the profile; with size | `/opt`, `/Applications`, `~/Applications`, `~/.local/share`, `~/.config`, home |
+| Apps & features, PATH | Uninstall registry entries; user and machine PATH | - |
+
+The install prints a one-line summary. After an uninstall each recorded item is checked again; what
+still exists is listed as left behind. `smartpm footprint <ref> --clean` removes leftovers after the
+uninstall (plan, then asks): files and folders (only directly inside a watched folder, never the
+folder itself or smartpm's data), startup registry values, services (`sc delete`, admin), scheduled
+tasks and user PATH entries; uninstall entries and machine PATH entries are reported only.
+Libraries (pip, npm, ...) and upgrades are not recorded. Anything else that changed during the
+install is included, so the output says "during the install". `SMARTPM_NO_FOOTPRINT=1` turns it off.
 
 ## Cleaning up (`smartpm clean`)
 

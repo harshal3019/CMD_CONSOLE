@@ -280,6 +280,38 @@ smartpm uninstall npm:typescript
 smartpm why pip:idna      # first: does anything still need it?
 ```
 
+### What did an installer really do? (footprint)
+
+For every app smartpm installs (winget, Chocolatey, Scoop, GitHub, ...) it looks at the computer
+before and after, and keeps the difference:
+
+| Recorded | Examples |
+|---|---|
+| Startup items | Run registry keys, Startup folder shortcuts |
+| Services | A new Windows service, with its start type |
+| Scheduled tasks | Updaters in Task Scheduler |
+| Listening ports | A program that opened TCP 5939 |
+| New folders | In Program Files, ProgramData, AppData or your profile, with size |
+| Apps & features, PATH | A new uninstall entry, a new PATH folder |
+
+The install prints one line, for example `Changed during the install: 1 service, 2 startup items,
+listening on TCP 5939, 1 folder (312.4 MB)`. After `smartpm uninstall`, smartpm checks each recorded
+item again and tells you what is still there.
+
+```powershell
+smartpm footprint                                   # every recorded app
+smartpm footprint winget:Zoom.Zoom                  # details: each item, present or gone
+smartpm footprint winget:Zoom.Zoom --clean --dry-run
+smartpm footprint winget:Zoom.Zoom --clean          # remove the leftovers (asks first)
+```
+
+`--clean` only removes items recorded for that app, only after it is uninstalled, and folders only
+when they sit directly inside one of the watched folders. Services need an admin terminal;
+"Apps & features" entries and machine PATH entries are only reported. Everything that changed
+during the install is recorded, so another program that changed something at the same moment can
+appear too: read the list before cleaning. Set `SMARTPM_NO_FOOTPRINT=1` to turn recording off.
+Packages installed before this version have no footprint.
+
 ### Find a package and get its install command
 
 ```powershell

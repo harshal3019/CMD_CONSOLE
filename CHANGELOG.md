@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.7 - 2026-12-15
 
 ### Fixed
 - `smartpm doctor` crashed (UnboundLocalError: `escape`) when the `smartpm` command was on PATH and

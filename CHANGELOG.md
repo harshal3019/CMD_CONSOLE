@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.12 - 2026-12-15
 
 ### Added
 - Safe upgrades: after each upgrade smartpm checks the package still works and puts the old

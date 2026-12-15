@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.10 - 2026-12-15
 
 ### Added
 - Update notices: a daily background check (all package managers; readiness of the newest version

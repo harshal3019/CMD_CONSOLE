@@ -31,6 +31,7 @@ from smartpm.spec import canonical_ecosystem, parse_ref
 
 app = typer.Typer(
     help="smartpm - one safe, reversible CLI for every package ecosystem.",
+    epilog="New to smartpm? Start with: smartpm help   (step-by-step guides; smartpm help commands lists everything)",
     no_args_is_help=True,
     add_completion=True,  # --install-completion / --show-completion (bash, zsh, fish, PowerShell)
 )
@@ -290,6 +291,87 @@ def search(
     console.print(table)
     for w in warnings:
         err_console.print(f"[yellow]warning:[/yellow] {w}")
+
+
+def print_markdown(text: str) -> None:
+    """Rich Markdown, with plain '-' bullets when the console can't show '•' (old code pages, redirects)."""
+    from rich.markdown import Markdown
+
+    if "utf" in (console.encoding or "").lower():
+        console.print(Markdown(text))
+        return
+    with console.capture() as cap:
+        console.print(Markdown(text))
+    console.out(cap.get().replace("\u2022", "-"), end="", highlight=False)
+
+
+@app.command("help")
+@handle_errors
+def help_cmd(topic: Optional[str] = typer.Argument(None, help="A topic (start, find, install, ...), a command name, or 'commands'.")) -> None:
+    """Step-by-step guide: how to find packages, install, update, undo, and what every command does."""
+    import textwrap
+
+    from smartpm import guide
+
+    topics = [{"topic": t.key, "title": t.title, "summary": t.summary} for t in guide.TOPICS]
+    groups = [{"group": g, "commands": [{"command": c, "purpose": p} for c, p in cmds]} for g, cmds in guide.COMMAND_GROUPS]
+    if topic is None:
+        if STATE["json"]:
+            emit_json({"topics": topics, "commands": groups})
+            return
+        print_markdown(textwrap.dedent("""
+            # smartpm help
+
+            One safe, reversible tool for every package manager. Pick a topic:
+            """))
+        table = make_table("Type this", "To learn")
+        for t in guide.TOPICS:
+            table.add_row(f"smartpm help {t.key}", f"{t.title}: {t.summary}")
+        table.add_row("smartpm help commands", "Every command, grouped by what it does")
+        console.print(table)
+        print_markdown(textwrap.dedent("""
+            **Quick start**
+
+                smartpm doctor                          # what this computer has
+                smartpm find 7zip                       # find a package + its install command
+                smartpm install winget:7zip.7zip --dry-run
+                smartpm install winget:7zip.7zip
+                smartpm rollback                        # undo the last change
+
+            Every command also has its own options: `smartpm <command> --help`.
+            """))
+        return
+    key = topic.strip().lower()
+    if key in ("commands", "command", "all", "list-commands"):
+        if STATE["json"]:
+            emit_json({"commands": groups})
+            return
+        for g, cmds in guide.COMMAND_GROUPS:
+            table = make_table(g, "What it does")
+            for c, p in cmds:
+                table.add_row(f"smartpm {c}", p)
+            console.print(table)
+        console.print("Options of one command: smartpm <command> --help    Guides: smartpm help <topic>", markup=False)
+        return
+    found = guide.topic(key)
+    command_purpose = next((p for _, cmds in guide.COMMAND_GROUPS for c, p in cmds if c == key), None)
+    if found is None and command_purpose is not None:
+        if STATE["json"]:
+            emit_json({"command": key, "purpose": command_purpose, "options": f"smartpm {key} --help"})
+            return
+        console.print(f"smartpm {key}: {command_purpose}", markup=False)
+        console.print(f"Its options: smartpm {key} --help", markup=False)
+        return
+    if found is None:
+        raise SmartpmError(f"No help topic '{topic}'.",
+                           hint="Topics: " + ", ".join(t.key for t in guide.TOPICS) + ", commands  (or just: smartpm help)")
+    body = textwrap.dedent(found.body).strip()
+    if STATE["json"]:
+        emit_json({"topic": found.key, "title": found.title, "summary": found.summary, "text": body})
+        return
+    print_markdown(f"# {found.title}\n\n{body}")
+    others = [t.key for t in guide.TOPICS if t.key != found.key]
+    console.print(f"\nMore: smartpm help <{'|'.join(others)}|commands>", markup=False, soft_wrap=True)
 
 
 #: True when a person is at the keyboard (find then offers to install a hit). Tests replace it.

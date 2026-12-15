@@ -119,6 +119,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 
 | Command | Purpose |
 |---|---|
+| `smartpm help [topic\|commands\|<command>]` | Built-in guide: topics explained step by step (find, install, names, undo, project, machine, ...), every command grouped by purpose |
 | `smartpm doctor [--fix-path]` | Which managers are available, their versions, and the exact command to install missing ones; warns when the `smartpm` command itself is not on PATH, `--fix-path` adds it (user PATH, no admin) |
 | `smartpm find <words> [-e eco] [--limit N]` | Search every available manager at once, best match first, with the exact `smartpm install ...` command for each hit; in a terminal, type a number to install it |
 | `smartpm search <q> [-e eco]` | Search all available ecosystems (raw results per manager) |

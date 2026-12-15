@@ -1,0 +1,427 @@
+"""``smartpm help``: a built-in, step-by-step guide.
+
+Each topic answers one question a new user has ("how do I find the package name?", "how do I
+undo?"). ``smartpm help commands`` lists every command, grouped by job; a test checks that the
+groups cover every registered command, so the list never goes stale.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Topic:
+    key: str
+    title: str
+    summary: str
+    body: str
+
+
+TOPICS: list[Topic] = [
+    Topic("start", "First steps", "Install smartpm, check this computer, install your first package.", """
+smartpm drives the package managers you already have (winget, Scoop, Chocolatey, pip, npm,
+cargo, ...) with one set of commands, checks every package before installing it, and records
+every change so it can be undone.
+
+**Step 1: check this computer**
+
+    smartpm doctor
+
+Shows which package managers are ready, and the one command that adds a missing one.
+If typing `smartpm` says "not recognized", run `python -m smartpm doctor --fix-path`
+and open a new terminal.
+
+**Step 2: find the package**
+
+    smartpm find 7zip
+
+Lists the best matches, each with the exact command to install it (see `smartpm help find`).
+
+**Step 3: look before you install**
+
+    smartpm install winget:7zip.7zip --dry-run
+
+Shows the safety verdict and the plan. Nothing is changed.
+
+**Step 4: install**
+
+    smartpm install winget:7zip.7zip
+
+**Step 5: changed your mind?**
+
+    smartpm rollback
+
+Undoes the last change (see `smartpm help undo`).
+
+Prefer buttons? `smartpm dashboard` opens all of this in your browser.
+"""),
+    Topic("find", "Finding the right package name", "find, search, recommend, info, check.", """
+Every package has a **reference**: `manager:name`, for example `winget:7zip.7zip`,
+`pip:requests`, `npm:typescript`. smartpm needs it to know what to install.
+
+**You know (part of) the name**
+
+    smartpm find 7zip
+    smartpm find visual studio code
+    smartpm find requests -e pip        # only one manager
+
+`find` searches every ready manager at once and puts the best match first. Each line shows the
+command to install it, for example `smartpm install winget:7zip.7zip`: copy it and run it.
+In a terminal you can also type the number of a line to install it straight away.
+
+**You only know what you need it for**
+
+    smartpm recommend "pdf editor"
+    smartpm recommend "edit json in terminal" --explain-score
+
+Hand-checked suggestions, ranked for this computer.
+
+**Before installing, learn more about one**
+
+    smartpm info winget:7zip.7zip       # latest version, publisher, homepage, versions
+    smartpm check pip:requests          # safety verdict only: ALLOW / CAUTION / BLOCK
+
+**Tips**
+- Apps (7-Zip, VS Code, Chrome) are usually in `winget:`; Python libraries in `pip:`;
+  JavaScript tools in `npm:`.
+- A manager that is not installed is not searched; `find` lists it under "Not searched".
+- `smartpm search <word>` shows the raw results of each manager, unranked.
+"""),
+    Topic("install", "Installing step by step", "install, --dry-run, versions, what the checks mean.", """
+**1. Look first (changes nothing)**
+
+    smartpm install winget:7zip.7zip --dry-run
+
+For each package smartpm shows:
+- the **safety verdict**: ALLOW (fine), CAUTION (look closer), BLOCK (fake, malicious or
+  very suspicious name),
+- the **plan**: install / upgrade / downgrade, from which version to which,
+- **readiness** notes: WARNING or BLOCKED when it needs a newer Python or Node.js, has no
+  build for this OS, needs more disk space, or needs admin rights, each with the fix.
+
+**2. Install**
+
+    smartpm install winget:7zip.7zip
+    smartpm install winget:Git.Git pip:requests npm:typescript   # several at once
+    smartpm install pip:requests@2.31.0                           # an exact version
+
+- ALLOW installs right away; CAUTION asks first; BLOCK stops and explains.
+- Without `manager:`, for example `smartpm install git`, smartpm tries winget, then Scoop,
+  then Chocolatey (apt/dnf/pacman or Homebrew on Linux/macOS) and uses the first match.
+- `--yes` before the command answers every question with yes: `smartpm --yes install git`.
+
+**3. Missing Node.js, Python, Rust...?**
+An `npm:` package needs Node.js, `pip:` needs Python. If it is missing, smartpm offers to install
+it first, then continues. If it then says "open a new terminal", do that and run the command again.
+
+**4. Check it worked**
+
+    smartpm list -e winget
+    smartpm history
+
+**Good to know**
+- New releases (younger than 7 days) are skipped; the newest older one is used.
+  `--cooldown 0` turns that off once.
+- npm install scripts are off; `--allow-scripts` turns them on.
+- `--force` installs despite a safety BLOCK (not recommended; never overrides a policy).
+- Chocolatey needs an admin terminal: right-click Start, "Terminal (Admin)".
+"""),
+    Topic("names", "Package references", "The manager: prefixes and what each one installs.", """
+| Prefix | Installs | Example |
+|---|---|---|
+| `winget:` | Windows apps | `winget:Git.Git` |
+| `scoop:` | portable Windows apps | `scoop:ripgrep` |
+| `choco:` | Windows apps (Chocolatey, admin) | `choco:notepadplusplus` |
+| `msstore:` | Microsoft Store apps | `msstore:9NBLGGH4NNS1` |
+| `pip:` | Python libraries and tools | `pip:requests@2.31.0` |
+| `npm:` | Node.js tools (global) | `npm:typescript` |
+| `cargo:` | Rust tools | `cargo:ripgrep` |
+| `go:` | Go tools | `go:golang.org/x/tools/gopls` |
+| `gem:` | Ruby gems | `gem:rails` |
+| `composer:` | PHP packages | `composer:laravel/installer` |
+| `dotnet:` | .NET tools | `dotnet:dotnet-ef` |
+| `psgallery:` | PowerShell modules | `psgallery:PSReadLine` |
+| `conda:` | conda packages | `conda:numpy` |
+| `gh:` | a GitHub project's release | `gh:junegunn/fzf@0.74.5` |
+| `url:` | a download link | `url:https://example.com/tool.zip` |
+| `apt:` `dnf:` `pacman:` `brew:` | Linux / macOS packages | `brew:wget` |
+
+Add `@version` for an exact version. `smartpm find <name>` prints the reference for you.
+"""),
+    Topic("update", "Keeping things up to date", "outdated, upgrade, pins, --explain.", """
+**1. See what is out of date**
+
+    smartpm outdated
+    smartpm outdated -e winget
+
+**2. Update one, or everything**
+
+    smartpm upgrade winget:Git.Git
+    smartpm upgrade --all --dry-run      # look first
+    smartpm upgrade --all
+    smartpm upgrade --all -e pip         # only one manager
+
+**3. Know what changes before updating**
+
+    smartpm upgrade pip:requests --explain
+
+Release notes, breaking changes and which of your project files use it (with a Claude
+summary when an API key is set; see `smartpm help ai`).
+
+**4. Keep a version where it is**
+
+    smartpm pin pip:requests             # stays at the installed version
+    smartpm pin pip:requests@2.31.0
+    smartpm pins                         # list
+    smartpm unpin pip:requests
+
+Pinned packages are skipped by `upgrade --all`.
+"""),
+    Topic("remove", "Removing software and freeing space", "uninstall, why, duplicates, clean.", """
+**Remove a package**
+
+    smartpm uninstall winget:7zip.7zip
+
+**Is it safe to remove?**
+
+    smartpm why pip:idna
+
+Lists what depends on it, per manager, and says SAFE or NOT SAFE to remove.
+
+**Same app installed twice?**
+
+    smartpm duplicates
+
+Finds software installed through two managers (for example git via winget and Scoop).
+
+**Free disk space**
+
+    smartpm clean --dry-run              # show caches and leftovers, change nothing
+    smartpm clean --caches               # empty download caches
+    smartpm clean --duplicates --keep winget
+
+Everything removed is recorded; `smartpm rollback` brings a package back.
+"""),
+    Topic("undo", "History and undo", "history, rollback, snapshots, use.", """
+**See every change**
+
+    smartpm history
+    smartpm history --limit 100
+
+Each line has a number (#), the action, the package and its version before and after.
+
+**Undo**
+
+    smartpm rollback          # the last change
+    smartpm rollback 42       # change number 42
+
+An install is undone by removing; an upgrade by going back to the old version; an uninstall by
+installing the old version again.
+
+**Snapshots of the whole machine**
+
+    smartpm snapshot save before-update
+    smartpm snapshot list
+    smartpm snapshot diff before-update  # what changed since
+
+**Several versions side by side** (gh: and url: apps)
+
+    smartpm use gh:junegunn/fzf@0.74.5
+"""),
+    Topic("dashboard", "The dashboard", "Everything in your browser, with buttons.", """
+    smartpm dashboard
+
+Opens a page in your browser (only this computer can open it). Keep the terminal open;
+Ctrl+C there stops it.
+
+| Tab | What you do there |
+|---|---|
+| Overview | Which managers are ready or missing (with an Install button), counts, recent changes |
+| Find & install | Search by name, by task, or type exact references; Check, Install, Copy command |
+| Installed | Everything installed, with a filter and Uninstall |
+| Updates | Update one, or tick several and Update selected |
+| History | Every change, with Undo |
+
+Every button shows a plan first; nothing changes until you click Confirm.
+`--no-browser` only prints the link; `--port 8800` picks a fixed port.
+"""),
+    Topic("project", "Setting up a project you cloned", "setup: the right Python/Node versions, then dependencies.", """
+In the project's folder:
+
+    smartpm setup --dry-run      # see what it would do
+    smartpm setup
+
+smartpm reads the project's files (`.nvmrc`, `.python-version`, `package.json`,
+`requirements.txt`, `pyproject.toml`, `composer.json`, `Cargo.toml`, `go.mod`, `Gemfile`,
+Dockerfile hints), installs the right Node.js / Python versions just for this project (fnm and
+uv, no admin needed), then the dependencies with the project's own tool and lock file.
+Running it again only redoes what changed.
+
+GPU projects: `smartpm hardware` shows the GPU, driver and CUDA, and which PyTorch /
+TensorFlow / llama.cpp build smartpm will pick.
+"""),
+    Topic("machine", "Setting up a whole machine, or one without internet", "export, apply, bundle.", """
+**Copy this machine's software to another one**
+
+    smartpm export setup.yaml            # on the old machine
+    smartpm apply setup.yaml --dry-run   # on the new machine: look first
+    smartpm apply setup.yaml
+
+`export` lists everything installed (edit the file to trim it). `apply` installs what is
+missing and changes nothing that already matches; you can run it again any time.
+
+**A machine without internet**
+
+    smartpm bundle create setup.yaml E:\\bundle    # on a machine with internet
+    smartpm bundle install E:\\bundle              # on the offline machine
+
+Works for pip, npm and gh:/url: packages (winget, Scoop and apt can't install from files).
+"""),
+    Topic("safety", "How smartpm keeps you safe", "check, cooldown, scripts, readiness, policy, audit, sbom.", """
+| Protection | What it does | Change it |
+|---|---|---|
+| Safety check | Every package is checked: does it exist, is the name a look-alike of a popular one, is it new or rarely used, known malware or vulnerabilities | `--force` (not for policy) |
+| Cooldown | Releases younger than 7 days are skipped | `--cooldown N` |
+| npm scripts | Install scripts don't run | `--allow-scripts` |
+| Readiness | Stops what can't work here (Python/Node version, OS, disk, admin) | `--force` |
+| Checksums | gh:/url: downloads are SHA256-checked | - |
+| History | Every change can be undone | `smartpm rollback` |
+
+**For teams**
+
+    smartpm policy show                  # the rules in force (allowed managers, licenses...)
+    smartpm audit                        # who changed what, when, with which command
+    smartpm sbom inventory.json --licenses   # everything installed, CycloneDX format
+"""),
+    Topic("ai", "Claude suggestions (optional)", "recommend --ai and upgrade --explain.", """
+Without an API key smartpm uses its own checked catalog. With one, it can also ask Claude:
+
+    ant auth login        # or set ANTHROPIC_API_KEY
+    smartpm recommend "screen recorder" --ai
+    smartpm upgrade pip:django --explain
+
+Every package Claude suggests is checked against its real registry before it is shown.
+Only the task text, the OS and the list of managers are sent, never what you have installed.
+`SMARTPM_LLM=off` turns it off.
+"""),
+    Topic("jarvis", "Voice assistant API", "serve: let a voice assistant drive smartpm.", """
+    smartpm serve --show-token    # the key your assistant needs
+    smartpm serve                 # API on http://127.0.0.1:8765
+
+Your assistant calls `/v1/plan`, reads out the `say` sentence ("I will install ... Shall I go
+ahead?") and calls `/v1/confirm` only after you say yes. Only this computer can reach it.
+Details and a Python example: the README, section "Local API for voice assistants".
+"""),
+    Topic("scripts", "Scripts and scheduled tasks", "--yes, --json, --silent, exit codes.", """
+    smartpm --yes install git            # answer yes to every question
+    smartpm --json outdated              # machine-readable output (every command)
+    smartpm --silent --yes upgrade --all # print nothing; read the exit code
+
+Options go **before** the command. Without a terminal and without `--yes`, smartpm never waits
+for input: it refuses the change.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | everything worked |
+| 1 | something failed |
+| 2 | blocked (policy or safety) |
+| 3 | partly worked |
+"""),
+    Topic("problems", "When something goes wrong", "Common messages and their fixes.", """
+| You see | Do this |
+|---|---|
+| `'smartpm' is not recognized` | `python -m smartpm doctor --fix-path`, then open a new terminal |
+| `... is not installed` (npm, cargo, ...) | Say yes when smartpm offers to install it, or run the command `smartpm doctor` shows |
+| `open a new terminal` | Close the terminal, open a new one, run the same command again |
+| `BLOCKED ... needs Python >=3.13` | Use the fix shown, or install without an exact version |
+| `BLOCKED: open Terminal (Admin)` | Right-click Start, "Terminal (Admin)", run it there |
+| `Nothing found` | `smartpm find` with another word, or `smartpm recommend "what it does"` |
+| A wrong result or a crash | Run the command again with `--json` and report it with the output |
+
+`smartpm doctor` is always a good first step. The full manual: docs/MANUAL.md on GitHub.
+"""),
+]
+
+#: Every command, grouped by job. Subcommands are listed as "group sub".
+COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
+    ("Start here", [
+        ("help", "This guide: smartpm help <topic>"),
+        ("doctor", "Which package managers are ready; --fix-path if 'smartpm' is not recognized"),
+        ("dashboard", "Everything in your browser, with buttons"),
+    ]),
+    ("Find packages", [
+        ("find", "Search every manager; best match first, with the install command"),
+        ("search", "Raw search results per manager"),
+        ("recommend", "Suggestions for a task (\"pdf editor\")"),
+        ("info", "Details of one package"),
+        ("check", "Safety verdict only (ALLOW / CAUTION / BLOCK)"),
+    ]),
+    ("Install, update, remove", [
+        ("install", "Install packages (--dry-run to look first)"),
+        ("upgrade", "Update packages, or --all"),
+        ("uninstall", "Remove packages"),
+        ("use", "Switch a gh:/url: app to another installed version"),
+        ("list", "What is installed"),
+        ("outdated", "What can be updated"),
+    ]),
+    ("Undo and history", [
+        ("history", "Every change smartpm made"),
+        ("rollback", "Undo a change"),
+        ("pin", "Keep a package at a version"),
+        ("unpin", "Remove a pin"),
+        ("pins", "List pins"),
+        ("snapshot save", "Record the whole machine"),
+        ("snapshot list", "List snapshots"),
+        ("snapshot diff", "What changed since a snapshot"),
+    ]),
+    ("Clean up", [
+        ("why", "What depends on a package; safe to remove?"),
+        ("duplicates", "Software installed through two managers"),
+        ("clean", "Caches, unused dependencies, duplicates"),
+    ]),
+    ("Projects and machines", [
+        ("setup", "Get a cloned project ready (right Python/Node, dependencies)"),
+        ("hardware", "GPU, driver, CUDA; which builds smartpm picks"),
+        ("export", "Write this machine's packages to a file"),
+        ("apply", "Make a machine match a file"),
+        ("bundle create", "Download packages for an offline machine"),
+        ("bundle install", "Install them without internet"),
+    ]),
+    ("Teams and safety", [
+        ("policy show", "The rules in force"),
+        ("audit", "Who changed what, when"),
+        ("sbom", "Everything installed, as a CycloneDX file"),
+    ]),
+    ("smartpm itself", [
+        ("serve", "Local API for a voice assistant"),
+        ("self-update", "Update smartpm"),
+        ("completion", "Tab completion for your shell"),
+    ]),
+]
+
+#: Words people may type instead of a topic key.
+ALIASES = {
+    "begin": "start", "quickstart": "start", "getting-started": "start", "first": "start",
+    "search": "find", "name": "find", "package-name": "find", "recommend": "find", "info": "find", "check": "find",
+    "add": "install", "dry-run": "install", "version": "install",
+    "prefix": "names", "prefixes": "names", "reference": "names", "refs": "names", "ecosystems": "names",
+    "upgrade": "update", "updates": "update", "outdated": "update", "pin": "update", "pins": "update", "unpin": "update",
+    "uninstall": "remove", "delete": "remove", "clean": "remove", "why": "remove", "duplicates": "remove",
+    "rollback": "undo", "history": "undo", "snapshot": "undo", "use": "undo",
+    "ui": "dashboard", "browser": "dashboard", "web": "dashboard",
+    "setup": "project", "hardware": "project", "gpu": "project",
+    "export": "machine", "apply": "machine", "bundle": "machine", "offline": "machine",
+    "policy": "safety", "audit": "safety", "sbom": "safety", "security": "safety",
+    "claude": "ai", "llm": "ai", "explain": "ai",
+    "serve": "jarvis", "voice": "jarvis", "api": "jarvis",
+    "json": "scripts", "yes": "scripts", "silent": "scripts", "exit-codes": "scripts", "automation": "scripts",
+    "doctor": "problems", "error": "problems", "errors": "problems", "troubleshooting": "problems", "fix-path": "problems",
+    "manual": "start", "self-update": "start",
+}
+
+
+def topic(key: str) -> Topic | None:
+    key = key.strip().lower()
+    key = ALIASES.get(key, key)
+    return next((t for t in TOPICS if t.key == key), None)

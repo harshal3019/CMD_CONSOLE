@@ -114,6 +114,16 @@ smartpm doctor
 ...), which ones are installed on this machine, and the exact command to install a missing one.
 smartpm does not replace these tools; it drives them for you, safely and with undo.
 
+Lost? smartpm has this guide built in:
+
+```powershell
+smartpm help                 # topics and a quick start
+smartpm help find            # how to find a package's name, step by step
+smartpm help install         # how an install works
+smartpm help commands        # every command, grouped by what it is for
+smartpm help upgrade         # what one command does
+```
+
 Try a few read-only commands; they change nothing:
 
 ```powershell
@@ -194,11 +204,16 @@ installs Node.js, then your package. `smartpm doctor` shows the same one command
 manager (for example `smartpm install winget:OpenJS.NodeJS.LTS`). If smartpm then says "open a new
 terminal", do that and run the same command again.
 
-smartpm then:
-1. checks each package (safety check, your policy, and whether it fits this machine: Python/Node
-   version, OS build, disk space, admin rights),
-2. shows a plan (what will be installed, which version, from where),
-3. asks "Proceed?". Type `y`.
+smartpm then, for each package:
+1. checks it (safety check, your policy, and whether it fits this machine: Python/Node version,
+   OS build, disk space, admin rights),
+2. shows the plan (what will be installed, which version, from where),
+3. acts on the safety verdict:
+   - **ALLOW**: installs right away,
+   - **CAUTION**: asks "Install ... despite CAUTION?" first (type `y`),
+   - **BLOCK**, or a plan that can't work here: stops and tells you why and how to fix it.
+
+To look before anything is installed, use `--dry-run` first (below).
 
 See the plan without changing anything:
 
@@ -206,7 +221,7 @@ See the plan without changing anything:
 smartpm install pip:requests --dry-run
 ```
 
-Skip the question (for scripts): put `--yes` (or `-y`) **before** the command:
+Answer every question with yes (for scripts): put `--yes` (or `-y`) **before** the command:
 
 ```powershell
 smartpm --yes install git

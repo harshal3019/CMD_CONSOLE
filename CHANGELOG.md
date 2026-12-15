@@ -2,6 +2,19 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `smartpm help`: a built-in guide in the terminal. `smartpm help` shows the topics and a quick
+  start; `smartpm help <topic>` explains one task step by step (start, find, install, names, update,
+  remove, undo, dashboard, project, machine, safety, ai, jarvis, scripts, problems);
+  `smartpm help commands` lists every command grouped by purpose; `smartpm help <command>` says what
+  one command is for. Works with `--json`.
+
+### Fixed
+- Manual: an install does not always ask "Proceed?". ALLOW installs right away, CAUTION asks first,
+  BLOCK stops.
+
 ## 0.1.4 - 2026-12-15
 
 ### Added

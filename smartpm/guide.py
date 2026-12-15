@@ -327,7 +327,10 @@ the admin password. Keep it running; open port 8800 in that computer's firewall.
 
 **Step 2 (each machine, once): join**
 
-    smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+    smartpm join http://10.0.0.5:8800
+
+The machine joins with its smartpm license (see `smartpm help license`), so no code is needed.
+If the admin started the server with `--require-join-code`, add `--code ABCD-EFGH-JKLM`.
 
 It prints this machine's dashboard link (`http://10.0.0.5:8800/machine/<its IP>`), a username
 and a password. **Save the password**: it is shown once and never stored in plain text.
@@ -340,20 +343,46 @@ prints your link. Other commands:
     smartpm report                # send a fresh report now (--every 15 keeps sending)
     smartpm usage                 # the same load figures, here in the terminal
 
-**No join command at all:** put the address and code in the smartpm policy (`dashboard:` with
-`server` and `join_code`), or set `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` (for example by Group
-Policy). Then each machine joins on its first smartpm command and prints its sign-in there.
+**No join command at all:** put the address in the smartpm policy (`dashboard:` with `server`,
+and `join_code` only if the server requires one), or set `SMARTPM_SERVER` (and
+`SMARTPM_JOIN_CODE`), for example by Group Policy. Then each machine joins on its first smartpm
+command and prints its sign-in there.
 
 **Leaving:** `smartpm link --leave` removes the machine and its sign-in from the dashboard (and it
 does not join again by itself). `pip uninstall smartpm` cannot tell the server: such a machine
 shows as **offline** after 3 days without a report, and the admin removes it with
-`smartpm server remove <name>`. Reinstalling smartpm keeps the machine joined.
+`smartpm server remove <name>`. Reinstalling smartpm keeps the machine joined, and if its join
+details were lost, it gets its old dashboard entry and username back by its license.
 
 Admin commands: `smartpm server join-code` (--new to change it), `smartpm server users`,
 `smartpm server reset-password <user>`, `smartpm server remove <machine>`. The dashboard only
 shows; it cannot install anything.
 Plain HTTP can be read on the network: on shared networks start the server with
 `--tls-cert` and `--tls-key`.
+"""),
+    Topic("license", "This machine's smartpm license", "license: the smartpm.licp file, its key, and what smartpm tracked here.", """
+**What it is:** on its first command smartpm creates one license file for this user on this
+computer, `smartpm.licp`, in the smartpm data folder (`%LOCALAPPDATA%\\smartpm` on Windows). It
+holds a key such as `SPM-ABCD-EFGH-JKLM-NPQR`.
+
+**Reinstalling keeps it:** `pip uninstall smartpm` does not delete the data folder, so after a
+reinstall smartpm finds the same file and does **not** create a new key. A new key is made only
+when the file is deleted (or damaged: then the old file is kept as `smartpm.licp.bad`).
+
+**See it and what was tracked here:**
+
+    smartpm license            # key, file, every change made with smartpm, current load
+    smartpm license --top 0    # without the load sample
+    smartpm --json license     # the same for scripts
+
+The tracking (installs, upgrades, uninstalls, CPU and memory per package) stays on this machine.
+
+**With a central dashboard:** the license is how the machine identifies itself, so it joins
+without a join code (`smartpm join <server address>`) and keeps the same dashboard entry and
+username even if smartpm is reinstalled. The key is shown on the dashboard; the file's secret
+part never leaves the machine except to that server.
+
+Keep the file private: anyone who copies it can report as this machine.
 """),
     Topic("scripts", "Scripts and scheduled tasks", "--yes, --json, --silent, exit codes.", """
     smartpm --yes install git            # answer yes to every question
@@ -441,10 +470,11 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("server users", "Sign-ins and their machines"),
         ("server reset-password", "A new password for a user"),
         ("server remove", "Take a machine off the dashboard"),
-        ("join", "Connect this machine; shows link, username, password"),
+        ("join", "Connect this machine (by its license, or --code); shows link, username, password"),
         ("report", "Send this machine's load and packages now"),
         ("link", "This machine's dashboard link; --new-password; --leave"),
         ("usage", "CPU, memory and disk, and the load of each package"),
+        ("license", "This machine's license key (smartpm.licp) and what was tracked here"),
     ]),
     ("smartpm itself", [
         ("serve", "Local API for a voice assistant"),
@@ -470,6 +500,7 @@ ALIASES = {
     "serve": "jarvis", "voice": "jarvis", "api": "jarvis",
     "server": "team", "join": "team", "report": "team", "link": "team", "usage": "team", "fleet": "team",
     "admin": "team", "machines": "team", "load": "team", "password": "team", "login": "team",
+    "licp": "license", "licence": "license", "key": "license", "tracking": "license",
     "json": "scripts", "yes": "scripts", "silent": "scripts", "exit-codes": "scripts", "automation": "scripts",
     "doctor": "problems", "error": "problems", "errors": "problems", "troubleshooting": "problems", "fix-path": "problems",
     "manual": "start", "self-update": "start",

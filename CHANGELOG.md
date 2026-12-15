@@ -2,6 +2,19 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- License file `smartpm.licp`: created on the first smartpm command in the smartpm data folder
+  (key `SPM-XXXX-XXXX-XXXX-XXXX` plus a secret, with a checksum) and reused from then on, so
+  reinstalling smartpm does not create a new key. A damaged file is kept as `smartpm.licp.bad`.
+- `smartpm license`: the key, the file, local tracking (every change smartpm made here) and the
+  current load per package; `--json`. `doctor` and the local dashboard show the key.
+- Joining the central dashboard by license, without a join code: `smartpm join <server>`, or only
+  `SMARTPM_SERVER` / `dashboard: {server}` for automatic joining. The same license gets its old
+  dashboard entry and username back (password kept); another secret for a known key is refused.
+  `smartpm server start --require-join-code` turns this off. The dashboard shows each machine's key.
+
 ## 0.1.8 - 2026-12-15
 
 ### Added

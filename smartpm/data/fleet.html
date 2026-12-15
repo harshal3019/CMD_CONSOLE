@@ -205,9 +205,10 @@ async function showAll() {
     const body = h("tbody");
     const fill = () => {
       const q = filter.value.toLowerCase();
-      body.replaceChildren(...ms.filter(m => !q || [m.hostname, m.username, m.ip, (m.ips || []).join(" "), m.os].join(" ").toLowerCase().includes(q)).map(m =>
+      body.replaceChildren(...ms.filter(m => !q || [m.hostname, m.username, m.ip, (m.ips || []).join(" "), m.os, m.license].join(" ").toLowerCase().includes(q)).map(m =>
         h("tr", { class: "click", onclick: () => go("/machine/" + encodeURIComponent(m.ip || "") + "?id=" + m.id) },
-          h("td", {}, h("b", {}, m.hostname || "?"), h("div", { class: "muted" }, m.os || "no report yet")),
+          h("td", {}, h("b", {}, m.hostname || "?"), h("div", { class: "muted" }, m.os || "no report yet"),
+            m.license ? h("div", { class: "muted mono" }, m.license) : null),
           h("td", {}, m.username), h("td", { class: "mono" }, m.ip || "-"),
           h("td", { class: "num" }, pct(m.cpu_percent), bar(m.cpu_percent)),
           h("td", { class: "num" }, pct(m.ram_percent), bar(m.ram_percent)),
@@ -295,6 +296,7 @@ function draw(m) {
     h("table", {}, h("tbody", {},
       h("tr", {}, h("th", {}, "IP address"), h("td", { class: "mono" }, m.ip || "-", (s.ips || []).filter(x => x !== m.ip).length ? "  (adapters: " + s.ips.join(", ") + ")" : "")),
       h("tr", {}, h("th", {}, "Operating system"), h("td", {}, s.os || "-")),
+      h("tr", {}, h("th", {}, "smartpm license"), h("td", { class: "mono" }, m.license || r.license || "-")),
       h("tr", {}, h("th", {}, "Login"), h("td", {}, s.user || "-", r.smartpm && r.smartpm.admin ? "  (admin rights)" : "")),
       h("tr", {}, h("th", {}, "Processor"), h("td", {}, (s.cpu_model || "-") + " - " + (s.cpu_count || "?") + " cores")),
       h("tr", {}, h("th", {}, "Memory"), h("td", {}, s.ram_total_mb ? gb(s.ram_total_mb) : "-")),

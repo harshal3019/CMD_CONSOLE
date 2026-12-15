@@ -154,7 +154,9 @@ class Policy:
             "cooldown_days": self.cooldown_days,
             "licenses": {"allow": self.allow_licenses, "deny": self.deny_licenses, "unknown": self.unknown_license},
             "npm_scripts": {"default": self.npm_scripts, "allow": self.allow_scripts},
-            "dashboard": {"server": self.dashboard["server"], "join_code": "set"} if self.dashboard else None,
+            "dashboard": {"server": self.dashboard["server"],
+                          "join_code": "set" if self.dashboard.get("join_code") else "not set (joins by license)"}
+                         if self.dashboard else None,
         }
 
 
@@ -275,10 +277,9 @@ def from_data(data: Any, source: str) -> Policy:
     board = data.get("dashboard")
     if board is not None:
         if (not isinstance(board, dict) or set(board) - {"server", "join_code", "cafile"}
-                or not str(board.get("server") or "").lower().startswith(("http://", "https://"))
-                or not str(board.get("join_code") or "").strip()):
+                or not str(board.get("server") or "").lower().startswith(("http://", "https://"))):
             raise SmartpmError(f"Policy {source}: 'dashboard' takes server (http:// or https:// address), "
-                               "join_code and optionally cafile.")
+                               "and optionally join_code and cafile.")
         p.dashboard = {k: str(v).strip() for k, v in board.items() if v is not None}
     return p
 

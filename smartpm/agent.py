@@ -91,18 +91,43 @@ def left_marker() -> Path:
     return data_dir() / "fleet-left"
 
 
-def join(url: str, code: str, cafile: str | None = None, timeout: float = TIMEOUT) -> dict[str, Any]:
-    """Register this machine. Returns username, password (shown once) and the dashboard link."""
+def license_body() -> dict[str, str] | None:
+    """This machine's license for the server (key + secret), or None when it cannot be read or made."""
+    from smartpm import licensefile
+
+    try:
+        lic, _, _ = licensefile.ensure()
+    except OSError:
+        return None
+    return {"key": lic.key, "secret": lic.secret}
+
+
+def join(url: str, code: str | None = None, cafile: str | None = None, timeout: float = TIMEOUT) -> dict[str, Any]:
+    """Register this machine: with the admin's join ``code``, or without one by its smartpm license.
+
+    Returns username, password (None when the server already knew this license: the earlier
+    password still works) and the dashboard link.
+    """
     from smartpm.usage import os_user
 
     url = normalise_url(url)
+    body: dict[str, Any] = {"hostname": socket.gethostname(), "user": os_user()}
+    lic = license_body()
+    if lic:
+        body["license"] = lic
+    if code:
+        body["code"] = code
+    elif not lic:
+        raise SmartpmError("This machine has no smartpm license, so it needs a join code.",
+                           hint="smartpm join <server> --code <join code>")
     with _client(cafile=cafile, timeout=timeout) as c:
-        data = _post(c, url + "/api/agent/join", {"code": code, "hostname": socket.gethostname(), "user": os_user()})
+        data = _post(c, url + ("/api/agent/join" if code else "/api/agent/register"), body)
     cfg = {"url": url, "machine_id": data["machine_id"], "token": data["token"], "username": data["username"],
-           "ip": data["ip"], "cafile": cafile}
+           "ip": data["ip"], "cafile": cafile, "license": (lic or {}).get("key")}
     save(cfg)
     left_marker().unlink(missing_ok=True)
-    return {"username": data["username"], "password": data["password"], "link": link_for(cfg), "url": url}
+    return {"username": data["username"], "password": data.get("password"), "link": link_for(cfg), "url": url,
+            "license": cfg["license"]}
 
 
 def leave() -> dict[str, Any]:
@@ -124,9 +149,9 @@ def leave() -> dict[str, Any]:
 
 def auto_settings_env() -> dict[str, str] | None:
     url = os.environ.get("SMARTPM_SERVER", "").strip()
-    code = os.environ.get("SMARTPM_JOIN_CODE", "").strip()
-    if url and code:
-        return {"server": url, "join_code": code, "cafile": os.environ.get("SMARTPM_SERVER_CAFILE", "").strip()}
+    if url:  # without SMARTPM_JOIN_CODE the machine joins by its smartpm license
+        return {"server": url, "join_code": os.environ.get("SMARTPM_JOIN_CODE", "").strip(),
+                "cafile": os.environ.get("SMARTPM_SERVER_CAFILE", "").strip()}
     return None
 
 
@@ -142,8 +167,8 @@ def _recent(path: Path, seconds: float) -> bool:
 def auto_join(policy_loader: Any = None) -> dict[str, Any] | None:
     """Join the dashboard the admin configured, on the first smartpm command of a machine.
 
-    Settings: ``SMARTPM_SERVER`` + ``SMARTPM_JOIN_CODE`` (and ``SMARTPM_SERVER_CAFILE``), or
-    ``dashboard:`` in the smartpm policy. Returns the new sign-in (``{"error": ...}`` when the
+    Settings: ``SMARTPM_SERVER`` (+ optional ``SMARTPM_JOIN_CODE`` and ``SMARTPM_SERVER_CAFILE``),
+    or ``dashboard:`` in the smartpm policy. Without a join code the machine joins by its license. Returns the new sign-in (``{"error": ...}`` when the
     server could not be reached), or None when there is nothing to do. Never raises.
     """
     try:
@@ -164,7 +189,8 @@ def auto_join(policy_loader: Any = None) -> dict[str, Any] | None:
             return None
         attempt.touch()
         try:
-            got = join(settings["server"], settings["join_code"], settings.get("cafile") or None, timeout=AUTO_TIMEOUT)
+            got = join(settings["server"], settings.get("join_code") or None, settings.get("cafile") or None,
+                       timeout=AUTO_TIMEOUT)
         except SmartpmError as exc:
             return {"error": exc.message, "server": settings["server"]}
         attempt.unlink(missing_ok=True)
@@ -226,8 +252,13 @@ def send(engine: Engine) -> dict[str, Any]:
         raise SmartpmError("This machine has not joined a smartpm server.",
                            hint="smartpm join <server address> --code <join code>")
     report = collect(engine)
+    body: dict[str, Any] = {"report": report}
+    lic = license_body()
+    if lic:
+        body["license"] = lic
+        report["license"] = lic["key"]
     with _client(cfg) as c:
-        data = _post(c, cfg["url"] + "/api/agent/report", {"report": report}, cfg["token"])
+        data = _post(c, cfg["url"] + "/api/agent/report", body, cfg["token"])
     if data.get("ip") and data["ip"] != cfg.get("ip"):
         cfg["ip"] = data["ip"]
         save(cfg)

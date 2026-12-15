@@ -19,6 +19,7 @@ reference (every option, the architecture, how each feature was tested) see the
 - [12. Claude suggestions (optional)](#12-claude-suggestions-optional)
 - [13. Voice assistant API](#13-voice-assistant-api)
 - [13a. One dashboard for all machines](#13a-one-dashboard-for-all-machines)
+- [13b. This machine's license (smartpm.licp)](#13b-this-machines-license-smartpmlicp)
 - [14. Policies for a team or company](#14-policies-for-a-team-or-company)
 - [15. Scripts and scheduled tasks](#15-scripts-and-scheduled-tasks)
 - [16. Where smartpm keeps its files](#16-where-smartpm-keeps-its-files)
@@ -544,8 +545,12 @@ the window open (or run it as a scheduled task) and allow port 8800 in Windows F
 **On every other computer (once):**
 
 ```powershell
-smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+smartpm join http://10.0.0.5:8800
 ```
+
+The computer joins with its smartpm license (see [13b](#13b-this-machines-license-smartpmlicp)),
+so no code is needed. If the admin started the server with `--require-join-code`, add
+`--code ABCD-EFGH-JKLM`.
 
 It prints this computer's own link, `http://10.0.0.5:8800/machine/<its IP address>`, a username
 and a password. **Save the password**; it is shown once. Open the link and sign in: you see only
@@ -571,13 +576,12 @@ dashboard and prints `Your dashboard: <link>`. Other commands:
 | `smartpm server remove <computer>` | (admin) take a computer off the dashboard |
 
 **Skip the join command on every computer:** the admin (or IT) adds this to the company smartpm
-policy, or sets the environment variables `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` on every
-computer, for example by Group Policy:
+policy, or sets the environment variable `SMARTPM_SERVER` on every computer (plus
+`SMARTPM_JOIN_CODE` if the server requires codes), for example by Group Policy:
 
 ```yaml
 dashboard:
   server: http://10.0.0.5:8800
-  join_code: ABCD-EFGH-JKLM
 ```
 
 Then the first smartpm command on each computer (any command, e.g. `smartpm doctor`) joins it and
@@ -590,6 +594,41 @@ as **offline** after 3 days without a report; the admin removes it with
 
 The dashboard only shows information; it cannot install or remove anything. On a shared network,
 start the server with `--tls-cert` and `--tls-key` so passwords travel encrypted.
+
+---
+
+## 13b. This machine's license (smartpm.licp)
+
+The first time you run any smartpm command, it creates a license for you on this computer and says
+so once:
+
+```text
+smartpm license created for this machine: SPM-ABCD-EFGH-JKLM-NPQR
+  Saved in C:\Users\<you>\AppData\Local\smartpm\smartpm.licp. Reinstalling smartpm reuses it.
+```
+
+**Reinstalling does not make a new one.** `pip uninstall smartpm` does not delete that folder, so
+after `pip install smartpm` the same file is found and the same key is used. A new key is made only
+if you delete the file. (If the file is damaged or edited, smartpm keeps it as `smartpm.licp.bad`
+and creates a new one.)
+
+**See your license and what was tracked:**
+
+```powershell
+smartpm license            # key, file, every change made with smartpm here, current load
+smartpm license --top 0    # skip the load sample
+smartpm --json license     # for scripts
+```
+
+The tracking stays on this computer. `smartpm doctor` and `smartpm dashboard` show the key too.
+
+**With a central dashboard** ([13a](#13a-one-dashboard-for-all-machines)) the license is how the
+computer identifies itself: it joins without a code, and if smartpm is reinstalled (or its join
+details are lost) it gets its old dashboard entry and username back; the old password keeps
+working. The admin sees each computer's key on the dashboard.
+
+Keep `smartpm.licp` private: it contains a secret, and anyone with a copy can report as this
+computer. Two people on one computer each get their own license (it lives in each user's folder).
 
 ---
 
@@ -656,7 +695,7 @@ schtasks /Create /SC DAILY /ST 02:00 /TN "smartpm upgrade" /TR "smartpm --yes --
 
 | What | Windows | Linux / macOS |
 |---|---|---|
-| History, pins, settings, caches, policy.yaml, API token | `%LOCALAPPDATA%\smartpm` | `~/.local/share/smartpm` |
+| History, pins, settings, caches, policy.yaml, API token, license (`smartpm.licp`) | `%LOCALAPPDATA%\smartpm` | `~/.local/share/smartpm` |
 | Apps from GitHub/URL installs | `...\smartpm\apps\<app>\<version>` | same, under the folder above |
 | Their commands (added to your PATH once) | `...\smartpm\bin` | same |
 
@@ -666,6 +705,7 @@ Useful environment variables:
 |---|---|
 | `SMARTPM_HOME` | use another folder instead of the one above |
 | `SMARTPM_POLICY` | policy file path or https URL |
+| `SMARTPM_SERVER` | central dashboard to join automatically (`SMARTPM_JOIN_CODE` if it needs a code) |
 | `GITHUB_TOKEN` | more GitHub API requests per hour (60 → 5,000); sent only to api.github.com |
 | `ANTHROPIC_API_KEY` | enables the Claude features |
 | `SMARTPM_LLM=off` | turns the Claude features off |

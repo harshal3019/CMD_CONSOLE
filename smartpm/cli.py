@@ -233,12 +233,40 @@ def main_callback(
     if ctx.invoked_subcommand is None:
         console.print(ctx.get_help(), markup=False)
         raise typer.Exit()
+    if ctx.invoked_subcommand not in NO_LICENSE:
+        license_notice()
     if ctx.invoked_subcommand not in NO_AUTO_JOIN:
         auto_join_notice()
 
 
 #: Commands that never join the dashboard by themselves (they manage it, or only explain).
 NO_AUTO_JOIN = {"server", "join", "link", "report", "help", "completion", "self-update"}
+#: Commands that do not create this machine's license file (they only explain).
+NO_LICENSE = {"help", "completion"}
+
+
+def license_notice() -> None:
+    """Create this machine's ``smartpm.licp`` on its first smartpm command, and say so once.
+
+    An existing license file is always reused (reinstalling smartpm keeps it), so this prints
+    nothing on later commands.
+    """
+    from smartpm import licensefile
+
+    try:
+        lic, created, note = licensefile.ensure()
+    except OSError as exc:
+        if not STATE["silent"] and not STATE["json"]:
+            err_console.print(f"Could not create the smartpm license file: {exc}", style="dim", markup=False)
+        return
+    if STATE["silent"] or STATE["json"]:
+        return
+    if note:
+        err_console.print(note, style="yellow", markup=False, soft_wrap=True)
+    if created:
+        err_console.print(f"smartpm license created for this machine: {lic.key}", markup=False)
+        err_console.print(f"  Saved in {licensefile.license_path()}. Reinstalling smartpm reuses it. "
+                          "Details and usage: smartpm license", style="dim", markup=False, soft_wrap=True)
 
 
 def auto_join_notice() -> None:
@@ -1254,11 +1282,15 @@ def dashboard_cmd(
         server.server_close()
 
 
-def print_login(title: str, username: str, password: str, link: str, out: Console | None = None) -> None:
+def print_login(title: str, username: str, password: str | None, link: str, out: Console | None = None) -> None:
     out = out or console
     out.print(title, markup=False)
     out.print(f"  Dashboard: {link}", markup=False, soft_wrap=True)
     out.print(f"  Username:  {username}", markup=False)
+    if password is None:  # the server already knew this machine's license
+        out.print("  Password:  unchanged (your earlier password). Forgot it? smartpm link --new-password",
+                  markup=False, soft_wrap=True)
+        return
     out.print(f"  Password:  {password}", markup=False)
     out.print("  Save the password now: smartpm shows it only once and does not keep it.", style="yellow", markup=False)
 
@@ -1271,8 +1303,10 @@ def server_start(
     tls_cert: Optional[str] = typer.Option(None, "--tls-cert", help="Certificate file (PEM) for HTTPS."),
     tls_key: Optional[str] = typer.Option(None, "--tls-key", help="Private key file (PEM) for HTTPS."),
     public_host: Optional[list[str]] = typer.Option(None, "--public-host", help="A DNS name people use to open the server (repeatable)."),
+    require_join_code: bool = typer.Option(False, "--require-join-code",
+                                           help="Refuse machines that come with only their smartpm license (no join code)."),
 ) -> None:
-    """Run the central dashboard. Other machines join it with: smartpm join <address> --code <code>"""
+    """Run the central dashboard. Machines join with their smartpm license (smartpm join <address>) or a join code."""
     from smartpm import fleet
 
     if bool(tls_cert) != bool(tls_key):
@@ -1280,21 +1314,29 @@ def server_start(
     store = fleet.Store(fleet.server_db_path())
     admin_pw = store.ensure_admin()
     try:
-        server = fleet.make_server(store, host, port, (tls_cert, tls_key) if tls_cert else None, public_host)
+        server = fleet.make_server(store, host, port, (tls_cert, tls_key) if tls_cert else None, public_host,
+                                   license_signup=not require_join_code)
     except OSError as exc:
         raise SmartpmError(f"Cannot listen on {host}:{port}: {exc}", hint="Another program uses the port? Try --port 8801.") from exc
     scheme = "https" if tls_cert else "http"
     urls = [f"{scheme}://127.0.0.1:{port}"] if host in ("127.0.0.1", "localhost") else fleet.lan_urls(port, scheme)
     code = store.join_code()
     if STATE["json"]:
-        emit_json({"urls": urls, "join_code": code, **({"admin": {"username": fleet.ADMIN, "password": admin_pw}} if admin_pw else {})})
+        emit_json({"urls": urls, "join_code": code, "license_signup": not require_join_code,
+                   **({"admin": {"username": fleet.ADMIN, "password": admin_pw}} if admin_pw else {})})
         sys.stdout.flush()
     else:
         console.print("smartpm central dashboard is running (Ctrl+C stops it).", markup=False)
         for u in urls:
             console.print(f"  Open: {u}", markup=False)
         console.print(f"  Join code: {code}", markup=False)
-        console.print(f"  On each machine: smartpm join {urls[0]} --code {code}", markup=False, soft_wrap=True)
+        if require_join_code:
+            console.print(f"  On each machine: smartpm join {urls[0]} --code {code}", markup=False, soft_wrap=True)
+        else:
+            console.print(f"  On each machine: smartpm join {urls[0]}   (joins by its smartpm license; "
+                          f"or set SMARTPM_SERVER={urls[0]})", markup=False, soft_wrap=True)
+            console.print("  Any machine that can reach this address can join by license. "
+                          "Only join codes: --require-join-code", style="dim", markup=False, soft_wrap=True)
         if admin_pw:
             print_login("Admin sign-in (first start):", fleet.ADMIN, admin_pw, urls[0])
         if not tls_cert:
@@ -1390,7 +1432,8 @@ def server_reset_password(username: str = typer.Argument(..., help="admin, or a 
 @handle_errors
 def join_cmd(
     url: str = typer.Argument(..., help="The server address, e.g. http://10.0.0.5:8800"),
-    code: str = typer.Option(..., "--code", help="Join code (the admin runs: smartpm server join-code)."),
+    code: Optional[str] = typer.Option(None, "--code", help="Join code (the admin runs: smartpm server join-code). "
+                                                           "Without it the machine joins by its smartpm license."),
     cafile: Optional[str] = typer.Option(None, "--cafile", help="CA certificate to trust, for a server with its own HTTPS certificate."),
 ) -> None:
     """Connect this machine to a central smartpm dashboard; shows your link, username and password."""
@@ -1508,6 +1551,53 @@ def usage_cmd(top: int = typer.Option(15, "--top", min=1, max=100, help="How man
                       f"{p['ram_mb']}", str(p["processes"]))
     console.print(table)
     console.print("CPU is the share of the whole machine (all cores = 100%).", style="dim", markup=False)
+
+
+@app.command("license")
+@handle_errors
+def license_cmd(
+    top: int = typer.Option(5, "--top", min=0, max=50, help="How many busy packages to show (0 = skip the load sample)."),
+) -> None:
+    """This machine's smartpm license (smartpm.licp) and what smartpm tracked here: changes and current load."""
+    from smartpm import agent, licensefile
+
+    lic, _, note = licensefile.ensure()
+    tracking = licensefile.local_tracking(engine_factory().history(100000))
+    cfg = agent.load()
+    board = {"url": cfg["url"], "username": cfg.get("username"), "link": agent.link_for(cfg)} if cfg else None
+    snap = None
+    if top:
+        from smartpm import usage
+
+        snap = usage.snapshot(sample=0.5, top=top)
+    if STATE["json"]:
+        emit_json({"license": lic.public(), "file": str(licensefile.license_path()), "note": note,
+                   "tracking": tracking, "dashboard": board,
+                   "load": {k: snap[k] for k in ("cpu_percent", "ram_percent", "process_count", "packages")} if snap else None})
+        return
+    if note:
+        console.print(note, style="yellow", markup=False, soft_wrap=True)
+    table = make_table("License", "")
+    for label, value in (("Key", lic.key), ("File", str(licensefile.license_path())), ("Created", lic.created),
+                         ("Computer", lic.hostname), ("User", lic.os_user), ("Created by", f"smartpm {lic.smartpm}"),
+                         ("Dashboard", f"{board['link']} (sign in as {board['username']})" if board
+                          else "not connected (tracking stays on this machine)")):
+        table.add_row(label, value)
+    console.print(table)
+    by = ", ".join(f"{op} {n}" for op, n in tracking["by_action"].items()) or "none yet"
+    console.print(f"Changes made with smartpm here: {tracking['changes']} ({by})"
+                  + (f", {tracking['failed']} failed" if tracking["failed"] else ""), markup=False)
+    if tracking["last"]:
+        console.print(f"  First: {tracking['first']}   Last: {tracking['last']}", style="dim", markup=False)
+    for r in tracking["recent"]:
+        console.print(f"  {r['when']}  {r['op']:<9} {r['package']} {r['to'] or ''}  {r['status']}", markup=False)
+    if snap:
+        console.print(f"Load now: CPU {snap['cpu_percent']}%, memory {snap['ram_percent']}%, "
+                      f"{snap['process_count']} programs. Busiest:", markup=False)
+        for p in snap["packages"]:
+            console.print(f"  {p['package']:<40} CPU {p['cpu']}%  {p['ram_mb']} MB", markup=False)
+    console.print("Reinstalling smartpm keeps this license. Keep the file: deleting it creates a new key.",
+                  style="dim", markup=False)
 
 
 COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")

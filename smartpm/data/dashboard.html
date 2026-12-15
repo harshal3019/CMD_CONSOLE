@@ -271,7 +271,8 @@ async function loadOverview() {
   const env = $("env"); env.replaceChildren();
   const os = (o.environment.os || "").replace(/-SP\d+$/, "");
   env.append(el("span", {}, "OS ", el("b", { text: os })), el("span", {}, "Python ", el("b", { text: o.environment.python })),
-    el("span", {}, "Admin ", el("b", { text: o.environment.admin ? "yes" : "no" })));
+    el("span", {}, "Admin ", el("b", { text: o.environment.admin ? "yes" : "no" })),
+    el("span", {}, "License ", el("b", { text: o.environment.license || "-" })));
   for (const sel of [$("q-eco"), $("inst-eco")]) {
     const keep = sel.value; sel.replaceChildren(el("option", { value: "", text: "All managers" }));
     for (const b of available()) sel.append(el("option", { value: b.ecosystem, text: b.display || b.ecosystem }));

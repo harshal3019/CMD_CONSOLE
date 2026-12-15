@@ -122,6 +122,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm help [topic\|commands\|<command>]` | Built-in guide: topics explained step by step (find, install, names, undo, project, machine, ...), every command grouped by purpose |
 | `smartpm server start` / `join` / `report` / `link` | Central dashboard: every machine's IP, system, load per package, installed and outdated packages; admin sees all, each user their own (see below) |
 | `smartpm usage` | CPU, memory, disks, and the load of each installed package, here |
+| `smartpm license` | This machine's license key (`smartpm.licp`) and what smartpm tracked here |
 | `smartpm doctor [--fix-path]` | Which managers are available, their versions, and the exact command to install missing ones; warns when the `smartpm` command itself is not on PATH, `--fix-path` adds it (user PATH, no admin) |
 | `smartpm find <words> [-e eco] [--limit N]` | Search every available manager at once, best match first, with the exact `smartpm install ...` command for each hit; in a terminal, type a number to install it |
 | `smartpm search <q> [-e eco]` | Search all available ecosystems (raw results per manager) |
@@ -464,8 +465,8 @@ recent changes.
 # admin, once (keep it running; open port 8800 in the firewall)
 smartpm server start              # prints the address, the join code and (first start) the admin password
 
-# each machine, once
-smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+# each machine, once (joins by its smartpm license; add --code if the server needs one)
+smartpm join http://10.0.0.5:8800
 #   Dashboard: http://10.0.0.5:8800/machine/10.0.0.23
 #   Username:  alex
 #   Password:  ****************   (shown once; never stored in plain text)
@@ -480,12 +481,12 @@ Admin: `smartpm server join-code [--new]`, `smartpm server users`, `smartpm serv
 
 **Joining without a join command.** Put the server in the smartpm policy (any policy source works:
 `SMARTPM_POLICY` file or https URL, or the machine-wide `policy.yaml`), or set the environment
-variables `SMARTPM_SERVER` and `SMARTPM_JOIN_CODE` (e.g. by Group Policy):
+variable `SMARTPM_SERVER` (and `SMARTPM_JOIN_CODE` when the server requires codes), e.g. by Group Policy:
 
 ```yaml
 dashboard:
   server: http://10.0.0.5:8800
-  join_code: ABCD-EFGH-JKLM
+  # join_code: ABCD-EFGH-JKLM  # only for a server started with --require-join-code
   # cafile: C:\certs\ca.pem   # only for an https server with a private CA
 ```
 
@@ -498,6 +499,18 @@ smartpm from joining again by itself (`smartpm join` reconnects it). `pip uninst
 code, so it cannot tell the server; reinstalling keeps the machine joined. A machine without a report
 for 3 days is shown as **offline**; the admin removes it with `smartpm server remove <name|user|IP>`.
 
+**License (`smartpm.licp`).** On its first command smartpm creates one license file for this user
+on this computer, `smartpm.licp` in the smartpm data folder, holding a key like
+`SPM-ABCD-EFGH-JKLM-NPQR` and a secret. `pip uninstall smartpm` leaves the data folder, so a
+reinstall finds the file and **reuses the same key**; only deleting the file makes a new one (a
+damaged file is kept as `smartpm.licp.bad`). `smartpm license` shows the key and what smartpm
+tracked on this machine (every install, upgrade and uninstall, and the current load per package);
+that tracking stays local. With a server, the license is the machine's identity: it joins without a
+join code, and after a reinstall it gets its old dashboard entry and username back (the password
+is kept). The key is shown on the dashboard; the secret goes only to the server, which stores a
+hash of it and refuses the same key with another secret. `smartpm server start --require-join-code`
+turns license-only joining off. Keep the file private: a copy of it can report as this machine.
+
 `smartpm usage` shows the same load figures in the terminal. Load per package comes from the
 program's path: the "Installed apps" registry entries (winget, Chocolatey, installers), Scoop,
 Store apps, smartpm's own installs, Homebrew and `.app` bundles, and `dpkg`/`rpm`/`pacman` on Linux;
@@ -505,7 +518,8 @@ a program smartpm can't place is listed as "program only". It needs `psutil`.
 
 Security: passwords are PBKDF2-SHA256 hashes, machine tokens and sessions SHA-256 hashes; joining
 needs the join code, reports need the machine's own token, wrong passwords and join codes are rate
-limited. Sessions are `HttpOnly; SameSite=Strict` cookies, every POST must be JSON (no cross-site
+limited (joining by license too). Without `--require-join-code`, any computer that can reach the
+server can join by license, so keep the server on your internal network. Sessions are `HttpOnly; SameSite=Strict` cookies, every POST must be JSON (no cross-site
 requests), the page loads nothing from outside, has a strict CSP and renders data as text. The
 dashboard is read-only: it cannot install or remove anything. **Plain HTTP can be read on the
 network**: on shared networks start it with `--tls-cert cert.pem --tls-key key.pem` (machines

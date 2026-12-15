@@ -138,6 +138,11 @@ class Store:
                     expires INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
+            cols = {r["name"] for r in self.db.execute("PRAGMA table_info(machines)")}
+            if "license_key" not in cols:  # servers created before licenses
+                self.db.execute("ALTER TABLE machines ADD COLUMN license_key TEXT")
+                self.db.execute("ALTER TABLE machines ADD COLUMN license_hash TEXT")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS machines_license ON machines (license_key)")
 
     def now(self) -> int:
         return int(self.clock())
@@ -184,13 +189,59 @@ class Store:
 
     # -- machines -----------------------------------------------------------------------------
 
-    def join(self, hostname: str, os_user: str, ip: str) -> dict[str, str]:
-        """Register a machine (or re-register the same hostname + login): new token and password."""
+    def _by_license(self, key: str, secret: str) -> sqlite3.Row | None:
+        """The machine registered with this license key; FleetError when the secret does not match."""
+        row = self.db.execute("SELECT id, username, license_hash FROM machines WHERE license_key = ?", (key,)).fetchone()
+        if row and not hmac.compare_digest(row["license_hash"] or "", token_hash(secret)):
+            raise FleetError(403, "This license key is registered to another machine.")
+        return row
+
+    def register(self, key: str, secret: str, hostname: str, os_user: str, ip: str) -> dict[str, Any]:
+        """Register by license (no join code). The same license gets the same machine and user back:
+        a new token, but the password is kept (``password`` is None then)."""
+        token = secrets.token_urlsafe(32)
+        with self.lock, self.db:
+            row = self._by_license(key, secret)
+            if row:
+                self.db.execute("UPDATE machines SET token_hash = ?, seen_ip = ?, hostname = ?, os_user = ? WHERE id = ?",
+                                (token_hash(token), ip, hostname, os_user, row["id"]))
+                return {"machine_id": row["id"], "token": token, "username": row["username"], "password": None,
+                        "ip": ip, "new": False}
+            pw = new_password()
+            username = self._new_username(os_user or hostname)
+            mid = uuid.uuid4().hex
+            self.db.execute("INSERT INTO users VALUES (?, ?, 'user', ?)", (username, hash_password(pw, self.rounds), self.now()))
+            self.db.execute("INSERT INTO machines (id, token_hash, username, hostname, os_user, seen_ip, created,"
+                            " license_key, license_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (mid, token_hash(token), username, hostname, os_user, ip, self.now(), key, token_hash(secret)))
+        return {"machine_id": mid, "token": token, "username": username, "password": pw, "ip": ip, "new": True}
+
+    def _new_username(self, wanted: str) -> str:
+        base = clean_username(wanted)
+        username, n = base, 1
+        while self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            n += 1
+            username = f"{base}-{n}"
+        return username
+
+    def attach_license(self, machine_id: str, key: str, secret: str) -> None:
+        """Record the license of a machine that joined with a code (or before licenses existed)."""
+        with self.lock, self.db:
+            row = self._by_license(key, secret)
+            if row is None:
+                self.db.execute("UPDATE machines SET license_key = ?, license_hash = ? WHERE id = ? AND license_key IS NULL",
+                                (key, token_hash(secret), machine_id))
+
+    def join(self, hostname: str, os_user: str, ip: str, license_key: str = "", secret: str = "") -> dict[str, str]:
+        """Register a machine (or re-register the same license, or hostname + login): new token and password."""
         token = secrets.token_urlsafe(32)
         pw = new_password()
         with self.lock, self.db:
-            row = self.db.execute("SELECT id, username FROM machines WHERE hostname = ? AND os_user = ?",
-                                  (hostname, os_user)).fetchone()
+            row = self._by_license(license_key, secret) if license_key else None
+            if row is None:
+                row = self.db.execute("SELECT id, username FROM machines WHERE hostname = ? AND os_user = ?"
+                                      " AND (license_key IS NULL OR license_key = ?)",
+                                      (hostname, os_user, license_key)).fetchone()
             if row:
                 mid, username = row["id"], row["username"]
                 self.db.execute("UPDATE machines SET token_hash = ?, seen_ip = ? WHERE id = ?",
@@ -199,17 +250,16 @@ class Store:
                                 (hash_password(pw, self.rounds), username))
                 self.db.execute("DELETE FROM sessions WHERE username = ?", (username,))
             else:
-                base = clean_username(os_user or hostname)
-                username, n = base, 1
-                while self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-                    n += 1
-                    username = f"{base}-{n}"
+                username = self._new_username(os_user or hostname)
                 mid = uuid.uuid4().hex
                 self.db.execute("INSERT INTO users VALUES (?, ?, 'user', ?)",
                                 (username, hash_password(pw, self.rounds), self.now()))
                 self.db.execute("INSERT INTO machines (id, token_hash, username, hostname, os_user, seen_ip, created)"
                                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
                                 (mid, token_hash(token), username, hostname, os_user, ip, self.now()))
+            if license_key:
+                self.db.execute("UPDATE machines SET license_key = ?, license_hash = ? WHERE id = ? AND license_key IS NULL",
+                                (license_key, token_hash(secret), mid))
         return {"machine_id": mid, "token": token, "username": username, "password": pw, "ip": ip}
 
     def machine_for_token(self, token: str) -> sqlite3.Row | None:
@@ -327,6 +377,7 @@ def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
     outdated = report.get("outdated") or {}
     return {
         "id": row["id"], "username": row["username"], "hostname": row["hostname"], "os_user": row["os_user"],
+        "license": row["license_key"] if "license_key" in row.keys() else None,
         "ip": row["seen_ip"], "ips": system.get("ips") or [], "last_seen": row["last_seen"],
         "os": system.get("os"), "cpu_percent": system.get("cpu_percent"), "ram_percent": system.get("ram_percent"),
         "installed": sum(len(v) for v in installed.values()), "outdated": sum(len(v) for v in outdated.values()),
@@ -372,10 +423,26 @@ class Limiter:
             self.hits.setdefault(key, []).append(self.clock())
 
 
+LICENSE_KEY_RE = re.compile(r"^SPM(-[A-Z0-9]{4}){4}$")
+
+
+def _license_of(body: dict[str, Any]) -> tuple[str, str]:
+    """(key, secret) of the license a machine sent, or ("", "") when it sent none or a malformed one."""
+    lic = body.get("license")
+    if not isinstance(lic, dict):
+        return "", ""
+    key, secret = str(lic.get("key") or "").strip().upper(), str(lic.get("secret") or "").strip()
+    if not LICENSE_KEY_RE.match(key) or not 32 <= len(secret) <= 200:
+        return "", ""
+    return key, secret
+
+
 class FleetApi:
-    def __init__(self, store: Store, secure_cookie: bool = False) -> None:
+    def __init__(self, store: Store, secure_cookie: bool = False, license_signup: bool = True) -> None:
         self.store = store
         self.secure = secure_cookie
+        #: machines may join with their smartpm license alone (no join code)
+        self.license_signup = license_signup
         self.limiter = Limiter(store.clock)
 
     def handle(self, req: Request) -> Reply:
@@ -432,12 +499,17 @@ class FleetApi:
             return Reply(200, {"ok": True, "id": found[0]["id"]})
         if (m, p) == ("POST", "/api/agent/join"):
             return self._join(req)
+        if (m, p) == ("POST", "/api/agent/register"):
+            return self._register(req)
         if (m, p) == ("POST", "/api/agent/report"):
             machine = self._agent(req)
             report = (req.body or {}).get("report")
             if not isinstance(report, dict):
                 raise FleetError(400, "Send {\"report\": {...}}.")
             self.store.save_report(machine["id"], req.ip, report)
+            lic, secret = _license_of(req.body or {})
+            if lic and not machine["license_key"]:
+                self.store.attach_license(machine["id"], lic, secret)
             return Reply(200, {"ok": True, "ip": req.ip, "username": machine["username"]})
         if (m, p) == ("POST", "/api/agent/leave"):
             machine = self._agent(req)
@@ -471,7 +543,29 @@ class FleetApi:
             raise FleetError(403, "Wrong join code. The admin gets it with: smartpm server join-code")
         hostname = str(body.get("hostname") or "").strip()[:100] or req.ip
         os_user = str(body.get("user") or "").strip()[:100]
-        return Reply(200, {"ok": True, **self.store.join(hostname, os_user, req.ip)})
+        key, secret = _license_of(body)
+        return Reply(200, {"ok": True, **self.store.join(hostname, os_user, req.ip, key, secret)})
+
+    def _register(self, req: Request) -> Reply:
+        """Join without a code, by this machine's smartpm license (``smartpm.licp``)."""
+        if not self.license_signup:
+            raise FleetError(403, "This server needs a join code: smartpm join <server> --code <code>")
+        key = "register:" + req.ip
+        if self.limiter.blocked(key):
+            raise FleetError(429, "Too many failed registrations. Wait 5 minutes.")
+        body = req.body or {}
+        lic, secret = _license_of(body)
+        if not lic:
+            self.limiter.fail(key)
+            raise FleetError(400, "Send the license: {\"license\": {\"key\": ..., \"secret\": ...}}.")
+        hostname = str(body.get("hostname") or "").strip()[:100] or req.ip
+        os_user = str(body.get("user") or "").strip()[:100]
+        try:
+            got = self.store.register(lic, secret, hostname, os_user, req.ip)
+        except FleetError:
+            self.limiter.fail(key)
+            raise
+        return Reply(200, {"ok": True, **got})
 
     def _agent(self, req: Request) -> sqlite3.Row:
         machine = self.store.machine_for_token(req.bearer) if req.bearer else None
@@ -618,8 +712,9 @@ def make_handler(api: FleetApi, page: bytes, names: set[str]) -> type[BaseHTTPRe
 
 
 def make_server(store: Store, host: str = "0.0.0.0", port: int = DEFAULT_PORT, tls: tuple[str, str] | None = None,
-                extra_hosts: list[str] | None = None, page: bytes | None = None) -> ThreadingHTTPServer:
-    api = FleetApi(store, secure_cookie=tls is not None)
+                extra_hosts: list[str] | None = None, page: bytes | None = None,
+                license_signup: bool = True) -> ThreadingHTTPServer:
+    api = FleetApi(store, secure_cookie=tls is not None, license_signup=license_signup)
     server = ThreadingHTTPServer((host, port), make_handler(api, page if page is not None else fleet_page(),
                                                             allowed_hosts(extra_hosts)))
     server.daemon_threads = True

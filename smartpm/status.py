@@ -17,7 +17,19 @@ def environment() -> dict[str, Any]:
     return {
         "smartpm": __version__, "python": platform.python_version(), "os": platform.platform(),
         "admin": is_admin(), "execution_policy": powershell_execution_policy(), "data_dir": str(data_dir()),
+        "license": license_key(),
     }
+
+
+def license_key() -> str | None:
+    """This machine's smartpm license key (``smartpm.licp``), without creating one."""
+    from smartpm import licensefile
+
+    try:
+        lic = licensefile.read()
+    except (ValueError, OSError):
+        return None
+    return lic.key if lic else None
 
 
 def backend_rows(engine: Engine) -> list[dict[str, Any]]:

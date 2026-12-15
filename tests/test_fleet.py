@@ -339,7 +339,10 @@ def test_policy_dashboard_setting_is_validated():
     p = from_data({"dashboard": {"server": "http://10.0.0.5:8800", "join_code": "AB-CD"}}, "test")
     assert p.dashboard == {"server": "http://10.0.0.5:8800", "join_code": "AB-CD"}
     assert p.describe()["dashboard"] == {"server": "http://10.0.0.5:8800", "join_code": "set"}  # code not echoed
-    for bad in ({"server": "10.0.0.5"}, {"server": "ftp://x", "join_code": "a"}, {"server": "http://x"},
+    no_code = from_data({"dashboard": {"server": "http://x"}}, "test")  # joins by license
+    assert no_code.dashboard == {"server": "http://x"}
+    assert no_code.describe()["dashboard"]["join_code"].startswith("not set")
+    for bad in ({"server": "10.0.0.5"}, {"server": "ftp://x", "join_code": "a"}, {"join_code": "a"},
                 {"server": "http://x", "join_code": "a", "colour": "red"}, "http://x"):
         with pytest.raises(cli.SmartpmError, match="dashboard"):
             from_data({"dashboard": bad}, "test")

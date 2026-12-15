@@ -72,3 +72,22 @@ def test_doctor_reports_and_fixes(tmp_path, monkeypatch, engine):
     assert result.exit_code == 0
     fixed = json.loads(result.stdout)
     assert str(user) in fixed["result"]  # SMARTPM_NO_PATH_UPDATE (set by conftest) keeps the real PATH
+    assert str(user) in " ".join(fixed["this_window"].values())  # the open window can be fixed too
+    result = runner.invoke(app, ["doctor", "--fix-path"])
+    assert "THIS window" in result.stdout
+
+
+def test_doctor_table_when_smartpm_is_on_path_and_a_manager_is_missing(tmp_path, monkeypatch, engine):
+    # Regression: `escape` was imported only in the "not on PATH" branch, so a healthy setup with a
+    # missing manager crashed with UnboundLocalError.
+    monkeypatch.setattr(cli, "engine_factory", lambda: engine)
+    monkeypatch.setattr(selfpath, "find_self", lambda: selfpath.SelfPath(tmp_path, True, False))
+    from smartpm import status
+
+    real = status.backend_rows
+    monkeypatch.setattr(status, "backend_rows", lambda e: real(e) + [{
+        "ecosystem": "chocolatey", "display": "Chocolatey", "kind": "app", "supported": True, "available": False,
+        "on_path": None, "version": None, "hint": "In an elevated PowerShell: [x] iex ...", "smartpm_fix": None}])
+    result = CliRunner().invoke(app, ["doctor"])
+    assert result.exit_code == 0, result.output
+    assert "missing" in result.stdout and "[x] iex" in result.stdout and "warning" not in result.output

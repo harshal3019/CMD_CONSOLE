@@ -2,6 +2,17 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- `smartpm doctor` crashed (UnboundLocalError: `escape`) when the `smartpm` command was on PATH and
+  any package manager was missing. Broken since 0.1.3.
+
+### Added
+- `smartpm doctor --fix-path` also prints the line that fixes the terminal that is already open
+  (`set "PATH=..."` for cmd, `$env:Path += ...` for PowerShell); an open window never sees a PATH
+  change, only new ones do.
+
 ## 0.1.6 - 2026-12-15
 
 ### Added

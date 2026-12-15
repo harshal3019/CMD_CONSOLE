@@ -84,6 +84,17 @@ def find_self(
     return SelfPath(None, reachable, False)  # e.g. running from a source checkout
 
 
+def this_window(found: SelfPath) -> dict[str, str]:
+    """Commands that put the launcher on PATH in an already open terminal (an open window never
+    sees a PATH change; only new ones do)."""
+    if not found.problem or found.command_dir is None:
+        return {}
+    d = str(found.command_dir)
+    if sys.platform == "win32":
+        return {"cmd": f'set "PATH=%PATH%;{d}"', "PowerShell": f'$env:Path += ";{d}"'}
+    return {"bash/zsh": f'export PATH="{d}:$PATH"'}
+
+
 def fix_path(found: SelfPath) -> str:
     """Put the launcher's folder on the user PATH (Windows); returns what to tell the user."""
     if found.command_dir is None:

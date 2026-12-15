@@ -247,10 +247,15 @@ def doctor(
     me = selfpath.find_self()
     if fix_path:
         note = selfpath.fix_path(me)
+        now = selfpath.this_window(me)
         if STATE["json"]:
-            emit_json({"command": me.as_dict(), "result": note})
+            emit_json({"command": me.as_dict(), "result": note, "this_window": now})
         else:
             console.print(note, markup=False)
+            if now:
+                console.print("Or, to use it in THIS window right away, paste:", markup=False)
+                for shell, line in now.items():
+                    console.print(f"  {shell:11} {line}", markup=False, soft_wrap=True)
         return
     from smartpm import status
 
@@ -263,8 +268,6 @@ def doctor(
     for k, v in env.items():
         console.print(f"{k:17} {v if v is not None else 'unknown'}", markup=False)
     if me.problem:
-        from rich.markup import escape
-
         err_console.print(f"[yellow]warning:[/yellow] {escape(me.hint() or '')}")
     if env["execution_policy"] in ("Restricted", "AllSigned"):
         console.print("[yellow]PowerShell scripts are blocked; Scoop needs:[/yellow] Set-ExecutionPolicy -Scope CurrentUser RemoteSigned")
@@ -723,7 +726,6 @@ def explain_refs(engine: Engine, refs: list) -> list:
     from pathlib import Path
 
     from smartpm import explain as explain_mod
-    from smartpm.llm import ClaudeAdvisor
 
     advisor = ClaudeAdvisor.from_env()
     out = []
@@ -1101,7 +1103,6 @@ def clean_cmd(
 ) -> None:
     """Show and remove package-manager caches, unused dependencies, and duplicate software."""
     from smartpm import clean, disk
-    from smartpm.spec import canonical_ecosystem
 
     kinds = tuple(k for k, on in (("caches", caches), ("orphans", orphans), ("duplicates", duplicates)) if on) or clean.KINDS
     keep_eco = canonical_ecosystem(keep) if keep else None

@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.11 - 2026-12-15
 
 ### Added
 - Vulnerability details in `smartpm check` and before every install: each known advisory with

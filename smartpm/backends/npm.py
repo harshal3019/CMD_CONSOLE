@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
+from smartpm.errors import SmartpmError
 from smartpm.backends.base import Backend
 from smartpm.disk import dir_size
 from smartpm.models import (
@@ -43,10 +44,20 @@ def parse_ls(text: str) -> list[InstalledPackage]:
 
 
 def parse_outdated(text: str) -> list[OutdatedPackage]:
-    """Parse ``npm outdated -g --json``."""
+    """Parse ``npm outdated -g --json``.
+
+    On a failure npm prints ``{"error": {"code": ..., "summary": ...}}`` instead: ENOENT (no global
+    folder yet) means nothing is installed globally; anything else is reported as an error.
+    """
+    data = _load(text)
+    err = data.get("error")
+    if isinstance(err, dict) and "summary" in err and "current" not in err:
+        if err.get("code") == "ENOENT":
+            return []
+        raise SmartpmError(f"npm outdated failed: {err.get('summary')}")
     return [
         OutdatedPackage("npm", n, d.get("current"), d.get("latest"))
-        for n, d in _load(text).items()
+        for n, d in data.items()
         if isinstance(d, dict)
     ]
 

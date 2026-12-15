@@ -2,6 +2,23 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Central dashboard for many machines: `smartpm server start` (admin), `smartpm join <url> --code`
+  (each machine, prints its link, username and password once), `smartpm report`, `smartpm link`.
+  The admin sees every machine; each user signs in and sees only their own, at
+  `/machine/<its IP>`: system, disks, load over time, CPU and memory per installed package,
+  installed and outdated packages, recent changes. Installs, upgrades and uninstalls send a fresh
+  report in the background and print the link. Read-only; passwords hashed; optional HTTPS.
+- `smartpm usage`: CPU, memory, disks and the load of each installed package in the terminal.
+- New dependency: `psutil`.
+
+### Fixed
+- npm: when npm's global folder does not exist yet, `npm outdated` returns an error object, which
+  was shown as an outdated package named "error". It now means "nothing outdated"; other npm
+  errors are reported.
+
 ## 0.1.5 - 2026-12-15
 
 ### Added

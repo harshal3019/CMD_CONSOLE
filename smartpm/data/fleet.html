@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smartpm machines</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6675; --line: #e2e5ea;
+  --accent: #2f6fde; --accent-soft: #e8f0fd; --ok: #1f8a4c; --ok-soft: #e5f5ec;
+  --warn: #a5650b; --warn-soft: #fdf3e1; --bad: #c4352b; --bad-soft: #fbe9e7; --chip: #eef0f3;
+  --cpu: #2f6fde; --ram: #8a4fd8;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1b1f27; --text: #e5e8ee; --muted: #9aa3b2; --line: #2c323d;
+    --accent: #6c9eff; --accent-soft: #1e2a44; --ok: #4cc283; --ok-soft: #173326;
+    --warn: #e0a64a; --warn-soft: #3a2c14; --bad: #f07067; --bad-soft: #3d1c1a; --chip: #262b35;
+    --cpu: #6c9eff; --ram: #b58cf0; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+header h1 span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+.spacer { flex: 1; }
+.who { color: var(--muted); font-size: 13px; }
+.who b { color: var(--text); }
+main { padding: 20px 24px 60px; max-width: 1280px; margin: 0 auto; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 16px; }
+.panel h2 { font-size: 15px; margin: 0 0 12px; font-weight: 650; }
+.panel h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow); }
+.stat .label { color: var(--muted); font-size: 12.5px; }
+.stat .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+.stat .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.bar { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+.bar > div { height: 100%; background: var(--accent); }
+.bar.hot > div { background: var(--bad); } .bar.warm > div { background: var(--warn); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .muted, .muted { color: var(--muted); font-size: 12.5px; }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.badge { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.b-ok { background: var(--ok-soft); color: var(--ok); } .b-warn { background: var(--warn-soft); color: var(--warn); }
+.b-bad { background: var(--bad-soft); color: var(--bad); } .b-mute { background: var(--chip); color: var(--muted); }
+.b-info { background: var(--accent-soft); color: var(--accent); }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+input, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 0; }
+input[type=search] { flex: 1; min-width: 200px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 7px; padding: 7px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.login { max-width: 360px; margin: 10vh auto; }
+.login label { display: block; font-size: 12.5px; color: var(--muted); margin: 10px 0 4px; }
+.login input { width: 100%; }
+.login button { width: 100%; margin-top: 16px; }
+.error { color: var(--bad); margin-top: 10px; min-height: 1.4em; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.cols > .panel { min-width: 0; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.mgr { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
+.legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+.legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
+svg.chart { width: 100%; height: 120px; display: block; }
+.note { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+.empty { color: var(--muted); padding: 10px 0; }
+.scroll { max-height: 460px; overflow: auto; }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>smartpm <span>machines</span></h1>
+  <span class="spacer"></span>
+  <span class="who" id="who"></span>
+  <button id="back" hidden>All machines</button>
+  <button id="logout" hidden>Sign out</button>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+const main = document.getElementById("main");
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  let data = {};
+  try { data = await r.json(); } catch (e) { data = { ok: false, error: "HTTP " + r.status }; }
+  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("signed out"); }
+  if (!data.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (s < 60) return s + " s ago";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+const pct = v => (v === null || v === undefined) ? "-" : (Math.round(v * 10) / 10) + "%";
+const gb = mb => (Math.round(mb / 102.4) / 10) + " GB";
+function bar(v) {
+  const cls = v >= 85 ? "bar hot" : v >= 65 ? "bar warm" : "bar";
+  return h("div", { class: cls }, h("div", { style: "width:" + Math.min(100, Math.max(0, v || 0)) + "%" }));
+}
+function stat(label, value, sub, load) {
+  return h("div", { class: "stat" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value),
+    sub ? h("div", { class: "sub" }, sub) : null, load === undefined ? null : bar(load));
+}
+
+let me = null;
+let timer = null;
+
+function showLogin(message) {
+  clearInterval(timer);
+  me = null;
+  document.getElementById("who").textContent = "";
+  document.getElementById("logout").hidden = true;
+  document.getElementById("back").hidden = true;
+  const user = h("input", { type: "text", autocomplete: "username", required: true });
+  const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const err = h("div", { class: "error" }, message || "");
+  const form = h("form", { class: "panel login" },
+    h("h2", {}, "Sign in"),
+    h("div", { class: "muted" }, "Use the username and password smartpm showed when this machine joined (or the admin account)."),
+    h("label", {}, "Username"), user, h("label", {}, "Password"), pass,
+    h("button", { class: "primary", type: "submit" }, "Sign in"), err,
+    h("div", { class: "note" }, "Forgot it? On your machine run: smartpm link --new-password"));
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    err.textContent = "";
+    try {
+      await api("/api/login", { username: user.value, password: pass.value });
+      start();
+    } catch (e) { err.textContent = e.message; }
+  });
+  main.replaceChildren(form);
+  user.focus();
+}
+
+async function start() {
+  try { me = await api("/api/me"); } catch (e) { return; }
+  const who = document.getElementById("who");
+  who.replaceChildren("Signed in as ", h("b", {}, me.username), " ", h("span", { class: "badge " + (me.role === "admin" ? "b-info" : "b-mute") }, me.role));
+  document.getElementById("logout").hidden = false;
+  route();
+}
+
+function go(path) { history.pushState({}, "", path); route(); }
+window.addEventListener("popstate", () => { if (me) route(); });
+
+async function route() {
+  clearInterval(timer);
+  const path = location.pathname;
+  document.getElementById("back").hidden = me.role !== "admin" || !path.startsWith("/machine/");
+  if (path.startsWith("/machine/")) {
+    const ip = decodeURIComponent(path.slice("/machine/".length));
+    const id = new URLSearchParams(location.search).get("id");
+    return showMachine(ip, id);
+  }
+  if (me.role === "admin") return showAll();
+  if (me.machines.length) {
+    const m = me.machines[0];
+    history.replaceState({}, "", "/machine/" + encodeURIComponent(m.ip || "") + "?id=" + m.id);
+    return showMachine(m.ip, m.id);
+  }
+  main.replaceChildren(h("div", { class: "panel" }, "No machine is linked to this account yet."));
+}
+
+async function showAll() {
+  document.title = "smartpm machines";
+  const render = async () => {
+    let data;
+    try { data = await api("/api/machines"); } catch (e) { return; }
+    const ms = data.machines;
+    const online = ms.filter(m => m.last_seen && Date.now() / 1000 - m.last_seen < 3600).length;
+    const outdated = ms.reduce((a, m) => a + (m.outdated || 0), 0);
+    const filter = h("input", { type: "search", placeholder: "Filter by name, user or IP" });
+    const body = h("tbody");
+    const fill = () => {
+      const q = filter.value.toLowerCase();
+      body.replaceChildren(...ms.filter(m => !q || [m.hostname, m.username, m.ip, (m.ips || []).join(" "), m.os].join(" ").toLowerCase().includes(q)).map(m =>
+        h("tr", { class: "click", onclick: () => go("/machine/" + encodeURIComponent(m.ip || "") + "?id=" + m.id) },
+          h("td", {}, h("b", {}, m.hostname || "?"), h("div", { class: "muted" }, m.os || "no report yet")),
+          h("td", {}, m.username), h("td", { class: "mono" }, m.ip || "-"),
+          h("td", { class: "num" }, pct(m.cpu_percent), bar(m.cpu_percent)),
+          h("td", { class: "num" }, pct(m.ram_percent), bar(m.ram_percent)),
+          h("td", {}, (m.top || []).join(", ") || h("span", { class: "muted" }, "-")),
+          h("td", { class: "num" }, m.installed || 0),
+          h("td", { class: "num" }, m.outdated ? h("span", { class: "badge b-warn" }, m.outdated) : "0"),
+          h("td", { class: "muted" }, ago(m.last_seen)))));
+      if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 9, class: "empty" },
+        ms.length ? "No machine matches." : "No machine has joined yet. On a machine run: smartpm join <this server's address> --code <join code>")));
+    };
+    filter.addEventListener("input", fill);
+    fill();
+    main.replaceChildren(
+      h("div", { class: "stats" }, stat("Machines", ms.length, online + " reported in the last hour"),
+        stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
+        stat("Updates waiting", outdated, "across all machines")),
+      h("div", { class: "panel" }, h("h2", {}, "All machines", h("small", {}, "click one for details")),
+        h("div", { class: "toolbar" }, filter),
+        h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Machine", "User", "IP address"].map(t => h("th", {}, t)),
+          h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "RAM"), h("th", {}, "Busiest packages"),
+          h("th", { class: "num" }, "Installed"), h("th", { class: "num" }, "Updates"), h("th", {}, "Last report"))), body))));
+  };
+  await render();
+  timer = setInterval(render, 60000);
+}
+
+function chart(samples) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "chart");
+  svg.setAttribute("viewBox", "0 0 600 120");
+  svg.setAttribute("preserveAspectRatio", "none");
+  for (const y of [0, 60, 120]) {
+    const l = document.createElementNS(ns, "line");
+    Object.entries({ x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--line)", "stroke-width": 1 }).forEach(([k, v]) => l.setAttribute(k, v));
+    svg.append(l);
+  }
+  const n = samples.length;
+  for (const [key, color] of [["cpu", "var(--cpu)"], ["ram", "var(--ram)"]]) {
+    const pts = samples.map((s, i) => [(n === 1 ? 600 : i * 600 / (n - 1)), 120 - Math.min(100, s[key] || 0) * 1.2]);
+    const p = document.createElementNS(ns, "polyline");
+    p.setAttribute("points", pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+    Object.entries({ fill: "none", stroke: color, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }).forEach(([k, v]) => p.setAttribute(k, v));
+    svg.append(p);
+  }
+  return svg;
+}
+
+async function showMachine(ip, id) {
+  const render = async () => {
+    let mid = id;
+    try {
+      if (!mid) mid = (await api("/api/lookup?ip=" + encodeURIComponent(ip))).id;
+      const m = (await api("/api/machines/" + encodeURIComponent(mid))).machine;
+      draw(m);
+    } catch (e) {
+      if (e.message !== "signed out") main.replaceChildren(h("div", { class: "panel" }, e.message));
+    }
+  };
+  await render();
+  timer = setInterval(render, 60000);
+}
+
+function draw(m) {
+  document.title = (m.hostname || "machine") + " - smartpm";
+  const r = m.report;
+  if (!r) {
+    main.replaceChildren(h("div", { class: "panel" }, h("h2", {}, m.hostname || "Machine"),
+      "This machine joined but has not sent a report yet. On it, run: ", h("code", {}, "smartpm report")));
+    return;
+  }
+  const s = r.system || {};
+  const disks = s.disks || [];
+  const fullest = disks.slice().sort((a, b) => b.percent - a.percent)[0];
+  const installed = r.installed || {};
+  const outdated = r.outdated || {};
+  const nInstalled = Object.values(installed).reduce((a, v) => a + v.length, 0);
+  const nOutdated = Object.values(outdated).reduce((a, v) => a + v.length, 0);
+
+  const head = h("div", { class: "panel" },
+    h("h2", {}, m.hostname || "Machine", h("small", {}, "user " + m.username + " - last report " + ago(m.last_seen))),
+    h("table", {}, h("tbody", {},
+      h("tr", {}, h("th", {}, "IP address"), h("td", { class: "mono" }, m.ip || "-", (s.ips || []).filter(x => x !== m.ip).length ? "  (adapters: " + s.ips.join(", ") + ")" : "")),
+      h("tr", {}, h("th", {}, "Operating system"), h("td", {}, s.os || "-")),
+      h("tr", {}, h("th", {}, "Login"), h("td", {}, s.user || "-", r.smartpm && r.smartpm.admin ? "  (admin rights)" : "")),
+      h("tr", {}, h("th", {}, "Processor"), h("td", {}, (s.cpu_model || "-") + " - " + (s.cpu_count || "?") + " cores")),
+      h("tr", {}, h("th", {}, "Memory"), h("td", {}, s.ram_total_mb ? gb(s.ram_total_mb) : "-")),
+      h("tr", {}, h("th", {}, "Disks"), h("td", {}, disks.map(d => d.mount + " " + d.used_gb + " / " + d.total_gb + " GB (" + d.percent + "%)").join("   ") || "-")),
+      h("tr", {}, h("th", {}, "smartpm"), h("td", {}, (r.smartpm && r.smartpm.version) || "-", " on Python ", (r.smartpm && r.smartpm.python) || "-")),
+      h("tr", {}, h("th", {}, "Up since"), h("td", {}, s.boot_time ? new Date(s.boot_time * 1000).toLocaleString() : "-")))),
+    h("div", { class: "note" }, "Figures are from the last report. The machine sends one after every install, upgrade or uninstall; run ", h("code", {}, "smartpm report"), " on it for a fresh one."));
+
+  const stats = h("div", { class: "stats" },
+    stat("CPU load", pct(s.cpu_percent), (s.process_count || 0) + " programs running", s.cpu_percent),
+    stat("Memory used", pct(s.ram_percent), s.ram_used_mb ? gb(s.ram_used_mb) + " of " + gb(s.ram_total_mb) : "", s.ram_percent),
+    stat("Fullest disk", fullest ? fullest.percent + "%" : "-", fullest ? fullest.mount + " " + fullest.used_gb + " of " + fullest.total_gb + " GB" : "", fullest ? fullest.percent : undefined),
+    stat("Packages installed", nInstalled, Object.keys(installed).length + " package managers"),
+    stat("Updates waiting", nOutdated, nOutdated ? "see Updates below" : "all up to date"));
+
+  const samples = m.samples || [];
+  const load = h("div", { class: "panel" }, h("h2", {}, "Load over time", h("small", {}, samples.length + " reports")),
+    h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:var(--cpu)" }), "CPU %"), h("span", {}, h("i", { style: "background:var(--ram)" }), "Memory %")),
+    samples.length > 1 ? chart(samples) : h("div", { class: "empty" }, "The chart appears after the second report."));
+
+  const pk = s.packages || [];
+  const usage = h("div", { class: "panel" }, h("h2", {}, "What is using this machine", h("small", {}, "CPU and memory per installed package, busiest first")),
+    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package / program"), h("th", {}, "Found by"),
+      h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "Memory"), h("th", { class: "num" }, "Processes"), h("th", {}, "Programs"))),
+      h("tbody", {}, pk.map(p => h("tr", {}, h("td", {}, h("b", {}, p.package)),
+        h("td", {}, h("span", { class: "badge " + (p.source === "process" ? "b-mute" : "b-info") }, p.source === "process" ? "program only" : p.source)),
+        h("td", { class: "num" }, pct(p.cpu)), h("td", { class: "num" }, p.ram_mb >= 1024 ? gb(p.ram_mb) : p.ram_mb + " MB"),
+        h("td", { class: "num" }, p.processes), h("td", { class: "muted" }, (p.programs || []).join(", "))))))),
+    h("div", { class: "note" }, "CPU is the share of the whole machine (all cores = 100%). \"program only\": smartpm could not tell which package installed it."));
+
+  const eco = h("select", {}, h("option", { value: "" }, "All managers"), Object.keys(installed).sort().map(e => h("option", { value: e }, e + " (" + installed[e].length + ")")));
+  const filter = h("input", { type: "search", placeholder: "Filter installed packages" });
+  const instBody = h("tbody");
+  const fillInst = () => {
+    const q = filter.value.toLowerCase();
+    const rows = [];
+    for (const [e, list] of Object.entries(installed)) {
+      if (eco.value && eco.value !== e) continue;
+      for (const [name, ver] of list) if (!q || name.toLowerCase().includes(q)) rows.push([e, name, ver]);
+    }
+    rows.sort((a, b) => a[1].localeCompare(b[1]));
+    instBody.replaceChildren(...rows.slice(0, 500).map(([e, n, v]) => h("tr", {}, h("td", {}, n), h("td", { class: "mono" }, v || "-"), h("td", {}, h("span", { class: "badge b-mute" }, e)))));
+    if (!rows.length) instBody.append(h("tr", {}, h("td", { colspan: 3, class: "empty" }, "Nothing matches.")));
+  };
+  filter.addEventListener("input", fillInst);
+  eco.addEventListener("change", fillInst);
+  fillInst();
+  const inst = h("div", { class: "panel" }, h("h2", {}, "Installed packages", h("small", {}, nInstalled + " in total")),
+    h("div", { class: "toolbar" }, filter, eco),
+    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Version"), h("th", {}, "Manager"))), instBody)));
+
+  const upRows = [];
+  for (const [e, list] of Object.entries(outdated)) for (const [n, cur, latest] of list) upRows.push([e, n, cur, latest]);
+  const ups = h("div", { class: "panel" }, h("h2", {}, "Updates", h("small", {}, upRows.length + " waiting")),
+    upRows.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Installed"), h("th", {}, "Newest"), h("th", {}, "Command"))),
+      h("tbody", {}, upRows.map(([e, n, c, l]) => h("tr", {}, h("td", {}, n), h("td", { class: "mono" }, c || "-"), h("td", { class: "mono" }, l || "-"), h("td", {}, h("code", {}, "smartpm upgrade " + e + ":" + n)))))))
+      : h("div", { class: "empty" }, "Everything is up to date."));
+
+  const hist = r.history || [];
+  const changes = h("div", { class: "panel" }, h("h2", {}, "Recent changes by smartpm"),
+    hist.length ? h("table", {}, h("tbody", {}, hist.map(x => h("tr", {}, h("td", { class: "muted" }, String(x.when || "").replace("T", " ").slice(0, 16)),
+      h("td", {}, x.op), h("td", {}, x.package), h("td", { class: "mono" }, [x.from, x.to].filter(Boolean).join(" -> ")),
+      h("td", {}, h("span", { class: "badge " + (x.status === "ok" ? "b-ok" : "b-bad") }, x.status))))))
+      : h("div", { class: "empty" }, "No changes yet."));
+
+  const mgrs = h("div", { class: "panel" }, h("h2", {}, "Package managers"),
+    h("div", { class: "grid" }, (r.managers || []).map(g => h("div", { class: "mgr" }, h("b", {}, g.display || g.ecosystem), " ",
+      h("span", { class: "badge " + (g.available ? "b-ok" : "b-mute") }, g.available ? "ready" : "missing"),
+      g.version ? h("div", { class: "muted" }, g.version) : null))),
+    Object.keys(r.errors || {}).length ? h("div", { class: "note" }, "Could not read: " + Object.entries(r.errors).map(([k, v]) => k + " (" + v + ")").join("; ")) : null);
+
+  main.replaceChildren(head, stats, load, usage, h("div", { class: "cols" }, inst, ups), changes, mgrs);
+}
+
+document.getElementById("logout").addEventListener("click", async () => {
+  try { await api("/api/logout", {}); } catch (e) { /* signed out anyway */ }
+  history.replaceState({}, "", "/");
+  showLogin();
+});
+document.getElementById("back").addEventListener("click", () => go("/"));
+start();
+</script>
+</body>
+</html>

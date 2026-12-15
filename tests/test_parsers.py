@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from conftest import FIXTURES, fixture_text
 from smartpm.backends import choco, npm, pypi, scoop, winget
+from smartpm.errors import SmartpmError
 
 # ----- winget (real captures) ----------------------------------------------
 
@@ -206,6 +209,13 @@ def test_pypi_json_info_and_facts():
 
 def test_pypi_normalize():
     assert pypi.normalize("Typing_Extensions") == pypi.normalize("typing-extensions") == "typing-extensions"
+
+
+def test_npm_outdated_error_object_is_not_a_package():
+    # Real npm 10.9 output when the global folder does not exist yet (user path shortened).
+    assert npm.parse_outdated(fixture_text("npm/outdated_error_enoent.json")) == []
+    with pytest.raises(SmartpmError, match="npm outdated failed: EACCES"):
+        npm.parse_outdated('{"error": {"code": "EACCES", "summary": "EACCES: permission denied"}}')
 
 
 def test_npm_ls_outdated_packument():

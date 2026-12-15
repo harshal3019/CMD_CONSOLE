@@ -33,6 +33,7 @@ dependencies = [
     "rich>=13",
     "httpx>=0.25",
     "pyyaml>=6.0",
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,616 @@
+"""``smartpm server``: the central dashboard for many machines.
+
+An admin runs ``smartpm server start`` on one machine. Every other machine runs
+``smartpm join <url> --code <join code>`` once; from then on smartpm sends a report (system, load
+per package, installed and outdated packages, recent changes) after each install/upgrade/uninstall
+and on ``smartpm report``.
+
+People sign in with a username and password:
+
+* the admin (created on first start; password shown once) sees every machine;
+* each joined machine gets its own user (password shown once at join) who sees only that machine.
+
+Each machine's page is ``<server>/machine/<its IP>``.
+
+Security model:
+
+* Passwords are stored as PBKDF2-SHA256 hashes, machine tokens and sessions as SHA-256 hashes; a
+  password is shown once and cannot be read back (``reset-password`` makes a new one).
+* Joining needs the join code; reports need the machine's own token. Sign-in failures and join
+  attempts are rate limited per address.
+* Sessions are ``HttpOnly; SameSite=Strict`` cookies (``Secure`` with TLS). Every POST must be JSON,
+  which browsers cannot send cross-site without a CORS preflight that is never answered.
+* The page loads nothing from outside, uses a strict CSP and renders data as text, never as HTML.
+* Plain HTTP is readable on the network. Use ``--tls-cert``/``--tls-key`` for HTTPS on shared networks.
+* The server is read-only: nothing on it can install or remove software on a machine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import ssl
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlparse
+
+from smartpm import __version__
+from smartpm.paths import data_dir
+
+DEFAULT_PORT = 8800
+SESSION_SECONDS = 12 * 3600
+MAX_BODY = 64 * 1024
+MAX_REPORT = 4 * 1024 * 1024
+PBKDF2_ROUNDS = 240_000
+SAMPLES_KEPT = 288  # load history per machine (one per report)
+FAIL_WINDOW = 300
+FAIL_LIMIT = 10
+COOKIE = "smartpm_session"
+ADMIN = "admin"
+_PW_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def server_db_path() -> Path:
+    d = data_dir() / "server"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "server.db"
+
+
+def new_password(length: int = 14) -> str:
+    return "".join(secrets.choice(_PW_ALPHABET) for _ in range(length))
+
+
+def hash_password(password: str, rounds: int = PBKDF2_ROUNDS) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return f"pbkdf2_sha256${rounds}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, rounds, salt, digest = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            return False
+        got = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), int(rounds))
+        return hmac.compare_digest(got.hex(), digest)
+    except (ValueError, TypeError):
+        return False
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def clean_username(name: str) -> str:
+    s = re.sub(r"[^a-z0-9._-]+", "-", (name or "").lower()).strip("-._")[:32]
+    return s if s and s != ADMIN else "user"
+
+
+class FleetError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class Store:
+    """The server's SQLite database. Thread-safe (one connection, one lock)."""
+
+    def __init__(self, path: Path | str, clock: Callable[[], float] = time.time,
+                 rounds: int = PBKDF2_ROUNDS) -> None:
+        self.clock = clock
+        self.rounds = rounds
+        self._dummy = hash_password(secrets.token_hex(8), rounds)  # unknown users cost the same time
+        self.lock = threading.Lock()
+        new = str(path) != ":memory:" and not Path(path).exists()
+        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        if new:
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        with self.lock, self.db:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, pw_hash TEXT NOT NULL,
+                    role TEXT NOT NULL, created INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL,
+                    username TEXT NOT NULL, hostname TEXT, os_user TEXT, seen_ip TEXT, created INTEGER NOT NULL,
+                    last_seen INTEGER, report TEXT);
+                CREATE TABLE IF NOT EXISTS samples (machine_id TEXT NOT NULL, ts INTEGER NOT NULL,
+                    cpu REAL, ram REAL);
+                CREATE INDEX IF NOT EXISTS samples_machine ON samples (machine_id, ts);
+                CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
+                    expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+
+    def now(self) -> int:
+        return int(self.clock())
+
+    # -- accounts -----------------------------------------------------------------------------
+
+    def ensure_admin(self) -> str | None:
+        """Create the admin account on first use; return its password then (only then)."""
+        with self.lock, self.db:
+            if self.db.execute("SELECT 1 FROM users WHERE username = ?", (ADMIN,)).fetchone():
+                return None
+            pw = new_password()
+            self.db.execute("INSERT INTO users VALUES (?, ?, 'admin', ?)", (ADMIN, hash_password(pw, self.rounds), self.now()))
+            return pw
+
+    def reset_password(self, username: str) -> str:
+        pw = new_password()
+        with self.lock, self.db:
+            cur = self.db.execute("UPDATE users SET pw_hash = ? WHERE username = ?",
+                                  (hash_password(pw, self.rounds), username))
+            if cur.rowcount == 0:
+                raise FleetError(404, f"No user named {username!r}.")
+            self.db.execute("DELETE FROM sessions WHERE username = ?", (username,))
+        return pw
+
+    def users(self) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT u.username, u.role, m.id AS machine_id, m.hostname, m.seen_ip, m.last_seen"
+                " FROM users u LEFT JOIN machines m ON m.username = u.username ORDER BY u.role, u.username").fetchall()
+        return [dict(r) for r in rows]
+
+    def join_code(self, renew: bool = False) -> str:
+        with self.lock, self.db:
+            row = self.db.execute("SELECT value FROM meta WHERE key = 'join_code'").fetchone()
+            if row and not renew:
+                return row["value"]
+            code = "-".join(new_password(4) for _ in range(3))
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('join_code', ?)", (code,))
+            return code
+
+    def check_join_code(self, code: str) -> bool:
+        return hmac.compare_digest((code or "").strip().encode(), self.join_code().encode())
+
+    # -- machines -----------------------------------------------------------------------------
+
+    def join(self, hostname: str, os_user: str, ip: str) -> dict[str, str]:
+        """Register a machine (or re-register the same hostname + login): new token and password."""
+        token = secrets.token_urlsafe(32)
+        pw = new_password()
+        with self.lock, self.db:
+            row = self.db.execute("SELECT id, username FROM machines WHERE hostname = ? AND os_user = ?",
+                                  (hostname, os_user)).fetchone()
+            if row:
+                mid, username = row["id"], row["username"]
+                self.db.execute("UPDATE machines SET token_hash = ?, seen_ip = ? WHERE id = ?",
+                                (token_hash(token), ip, mid))
+                self.db.execute("UPDATE users SET pw_hash = ? WHERE username = ?",
+                                (hash_password(pw, self.rounds), username))
+                self.db.execute("DELETE FROM sessions WHERE username = ?", (username,))
+            else:
+                base = clean_username(os_user or hostname)
+                username, n = base, 1
+                while self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+                    n += 1
+                    username = f"{base}-{n}"
+                mid = uuid.uuid4().hex
+                self.db.execute("INSERT INTO users VALUES (?, ?, 'user', ?)",
+                                (username, hash_password(pw, self.rounds), self.now()))
+                self.db.execute("INSERT INTO machines (id, token_hash, username, hostname, os_user, seen_ip, created)"
+                                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (mid, token_hash(token), username, hostname, os_user, ip, self.now()))
+        return {"machine_id": mid, "token": token, "username": username, "password": pw, "ip": ip}
+
+    def machine_for_token(self, token: str) -> sqlite3.Row | None:
+        with self.lock:
+            return self.db.execute("SELECT * FROM machines WHERE token_hash = ?", (token_hash(token),)).fetchone()
+
+    def save_report(self, machine_id: str, ip: str, report: dict[str, Any]) -> None:
+        system = report.get("system") or {}
+        now = self.now()
+        with self.lock, self.db:
+            self.db.execute("UPDATE machines SET report = ?, last_seen = ?, seen_ip = ?, hostname = COALESCE(?, hostname)"
+                            " WHERE id = ?", (json.dumps(report), now, ip, system.get("hostname"), machine_id))
+            self.db.execute("INSERT INTO samples VALUES (?, ?, ?, ?)",
+                            (machine_id, now, system.get("cpu_percent"), system.get("ram_percent")))
+            self.db.execute("DELETE FROM samples WHERE machine_id = ? AND ts NOT IN"
+                            " (SELECT ts FROM samples WHERE machine_id = ? ORDER BY ts DESC LIMIT ?)",
+                            (machine_id, machine_id, SAMPLES_KEPT))
+
+    def password_for_machine(self, machine_id: str) -> tuple[str, str]:
+        with self.lock:
+            row = self.db.execute("SELECT username FROM machines WHERE id = ?", (machine_id,)).fetchone()
+        if not row:
+            raise FleetError(404, "Unknown machine.")
+        return row["username"], self.reset_password(row["username"])
+
+    def machines(self, username: str | None = None) -> list[dict[str, Any]]:
+        """Summaries; ``username`` limits them to that user's machines."""
+        sql = "SELECT * FROM machines" + (" WHERE username = ?" if username else "") + " ORDER BY hostname"
+        with self.lock:
+            rows = self.db.execute(sql, (username,) if username else ()).fetchall()
+        return [summary(r) for r in rows]
+
+    def machine(self, machine_id: str) -> dict[str, Any] | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
+            samples = self.db.execute("SELECT ts, cpu, ram FROM samples WHERE machine_id = ? ORDER BY ts",
+                                      (machine_id,)).fetchall()
+        if not row:
+            return None
+        out = summary(row)
+        out["report"] = json.loads(row["report"]) if row["report"] else None
+        out["samples"] = [dict(s) for s in samples]
+        return out
+
+    def machine_by_ip(self, ip: str) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM machines ORDER BY last_seen DESC").fetchall()
+        out = []
+        for r in rows:
+            report = json.loads(r["report"]) if r["report"] else {}
+            ips = set((report.get("system") or {}).get("ips") or [])
+            if r["seen_ip"] == ip or ip in ips:
+                out.append(summary(r))
+        return out
+
+    def owner_of(self, machine_id: str) -> str | None:
+        with self.lock:
+            row = self.db.execute("SELECT username FROM machines WHERE id = ?", (machine_id,)).fetchone()
+        return row["username"] if row else None
+
+    # -- sessions -----------------------------------------------------------------------------
+
+    def login(self, username: str, password: str) -> tuple[str, str] | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        stored = row["pw_hash"] if row else self._dummy
+        if not verify_password(password, stored) or not row:
+            return None
+        token = secrets.token_urlsafe(32)
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM sessions WHERE expires < ?", (self.now(),))
+            self.db.execute("INSERT INTO sessions VALUES (?, ?, ?)",
+                            (token_hash(token), username, self.now() + SESSION_SECONDS))
+        return token, row["role"]
+
+    def session(self, token: str) -> tuple[str, str] | None:
+        if not token:
+            return None
+        with self.lock:
+            row = self.db.execute("SELECT s.username, s.expires, u.role FROM sessions s JOIN users u"
+                                  " ON u.username = s.username WHERE s.token_hash = ?", (token_hash(token),)).fetchone()
+        if not row or row["expires"] < self.now():
+            return None
+        return row["username"], row["role"]
+
+    def logout(self, token: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+
+
+def summary(row: sqlite3.Row) -> dict[str, Any]:
+    report = json.loads(row["report"]) if row["report"] else {}
+    system = report.get("system") or {}
+    installed = report.get("installed") or {}
+    outdated = report.get("outdated") or {}
+    return {
+        "id": row["id"], "username": row["username"], "hostname": row["hostname"], "os_user": row["os_user"],
+        "ip": row["seen_ip"], "ips": system.get("ips") or [], "last_seen": row["last_seen"],
+        "os": system.get("os"), "cpu_percent": system.get("cpu_percent"), "ram_percent": system.get("ram_percent"),
+        "installed": sum(len(v) for v in installed.values()), "outdated": sum(len(v) for v in outdated.values()),
+        "top": [p["package"] for p in (system.get("packages") or [])[:3]],
+        "smartpm": (report.get("smartpm") or {}).get("version"),
+    }
+
+
+@dataclass
+class Request:
+    method: str
+    path: str
+    query: dict[str, list[str]]
+    body: dict[str, Any] | None
+    ip: str
+    session: str = ""
+    bearer: str = ""
+
+
+@dataclass
+class Reply:
+    status: int
+    payload: dict[str, Any]
+    cookie: str | None = None
+
+
+@dataclass
+class Limiter:
+    clock: Callable[[], float] = time.time
+    hits: dict[str, list[float]] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def blocked(self, key: str) -> bool:
+        with self.lock:
+            now = self.clock()
+            recent = [t for t in self.hits.get(key, []) if now - t < FAIL_WINDOW]
+            self.hits[key] = recent
+            return len(recent) >= FAIL_LIMIT
+
+    def fail(self, key: str) -> None:
+        with self.lock:
+            self.hits.setdefault(key, []).append(self.clock())
+
+
+class FleetApi:
+    def __init__(self, store: Store, secure_cookie: bool = False) -> None:
+        self.store = store
+        self.secure = secure_cookie
+        self.limiter = Limiter(store.clock)
+
+    def handle(self, req: Request) -> Reply:
+        try:
+            return self._route(req)
+        except FleetError as exc:
+            return Reply(exc.status, {"ok": False, "error": exc.message})
+
+    def _cookie(self, value: str, max_age: int) -> str:
+        c = f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
+        return c + "; Secure" if self.secure else c
+
+    def _user(self, req: Request) -> tuple[str, str]:
+        who = self.store.session(req.session)
+        if not who:
+            raise FleetError(401, "Sign in first.")
+        return who
+
+    def _machine_access(self, req: Request, machine_id: str) -> None:
+        username, role = self._user(req)
+        owner = self.store.owner_of(machine_id)
+        if owner is None:
+            raise FleetError(404, "Unknown machine.")
+        if role != "admin" and owner != username:
+            raise FleetError(403, "This machine is not yours.")
+
+    def _route(self, req: Request) -> Reply:
+        m, p = req.method, req.path
+        if (m, p) == ("GET", "/api/health"):
+            return Reply(200, {"ok": True, "version": __version__})
+        if (m, p) == ("POST", "/api/login"):
+            return self._login(req)
+        if (m, p) == ("POST", "/api/logout"):
+            self.store.logout(req.session)
+            return Reply(200, {"ok": True}, cookie=self._cookie("", 0))
+        if (m, p) == ("GET", "/api/me"):
+            username, role = self._user(req)
+            mine = self.store.machines(None if role == "admin" else username)
+            return Reply(200, {"ok": True, "username": username, "role": role,
+                               "machines": [{"id": x["id"], "ip": x["ip"], "hostname": x["hostname"]} for x in mine]})
+        if (m, p) == ("GET", "/api/machines"):
+            username, role = self._user(req)
+            return Reply(200, {"ok": True, "machines": self.store.machines(None if role == "admin" else username)})
+        if m == "GET" and p.startswith("/api/machines/"):
+            mid = p.rsplit("/", 1)[1]
+            self._machine_access(req, mid)
+            return Reply(200, {"ok": True, "machine": self.store.machine(mid)})
+        if (m, p) == ("GET", "/api/lookup"):
+            username, role = self._user(req)
+            ip = (req.query.get("ip") or [""])[0]
+            found = [x for x in self.store.machine_by_ip(ip) if role == "admin" or x["username"] == username]
+            if not found:
+                raise FleetError(404, f"No machine of yours has the address {ip}.")
+            return Reply(200, {"ok": True, "id": found[0]["id"]})
+        if (m, p) == ("POST", "/api/agent/join"):
+            return self._join(req)
+        if (m, p) == ("POST", "/api/agent/report"):
+            machine = self._agent(req)
+            report = (req.body or {}).get("report")
+            if not isinstance(report, dict):
+                raise FleetError(400, "Send {\"report\": {...}}.")
+            self.store.save_report(machine["id"], req.ip, report)
+            return Reply(200, {"ok": True, "ip": req.ip, "username": machine["username"]})
+        if (m, p) == ("POST", "/api/agent/password"):
+            machine = self._agent(req)
+            username, pw = self.store.password_for_machine(machine["id"])
+            return Reply(200, {"ok": True, "username": username, "password": pw, "ip": req.ip})
+        raise FleetError(404, "Not found.")
+
+    def _login(self, req: Request) -> Reply:
+        key = "login:" + req.ip
+        if self.limiter.blocked(key):
+            raise FleetError(429, "Too many failed sign-ins. Wait 5 minutes.")
+        body = req.body or {}
+        got = self.store.login(str(body.get("username") or "").strip().lower(), str(body.get("password") or ""))
+        if not got:
+            self.limiter.fail(key)
+            raise FleetError(401, "Wrong username or password.")
+        token, role = got
+        return Reply(200, {"ok": True, "role": role}, cookie=self._cookie(token, SESSION_SECONDS))
+
+    def _join(self, req: Request) -> Reply:
+        key = "join:" + req.ip
+        if self.limiter.blocked(key):
+            raise FleetError(429, "Too many wrong join codes. Wait 5 minutes.")
+        body = req.body or {}
+        if not self.store.check_join_code(str(body.get("code") or "")):
+            self.limiter.fail(key)
+            raise FleetError(403, "Wrong join code. The admin gets it with: smartpm server join-code")
+        hostname = str(body.get("hostname") or "").strip()[:100] or req.ip
+        os_user = str(body.get("user") or "").strip()[:100]
+        return Reply(200, {"ok": True, **self.store.join(hostname, os_user, req.ip)})
+
+    def _agent(self, req: Request) -> sqlite3.Row:
+        machine = self.store.machine_for_token(req.bearer) if req.bearer else None
+        if machine is None:
+            raise FleetError(401, "Unknown machine token. Join again: smartpm join <server> --code <code>")
+        return machine
+
+
+PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+            "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def fleet_page() -> bytes:
+    from importlib import resources
+
+    return resources.files("smartpm").joinpath("data/fleet.html").read_bytes()
+
+
+def allowed_hosts(extra: list[str] | None = None) -> set[str]:
+    names = {"localhost", socket.gethostname().lower()}
+    try:
+        names.add(socket.getfqdn().lower())
+    except OSError:
+        pass
+    names.update(h.lower() for h in (extra or []))
+    return names
+
+
+def host_ok(host_header: str, names: set[str]) -> bool:
+    host = (host_header or "").strip().lower()
+    if host.startswith("["):  # [IPv6]:port
+        host = host[1:host.find("]")] if "]" in host else host
+    elif host.count(":") == 1:
+        host = host.split(":")[0]
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True  # an IP literal cannot be a rebinding attacker's name
+    except ValueError:
+        return host in names
+
+
+def make_handler(api: FleetApi, page: bytes, names: set[str]) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"smartpm/{__version__}"
+        sys_version = ""
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            if os.environ.get("SMARTPM_SERVE_LOG"):
+                sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+        def _headers(self, ctype: str, length: int) -> None:
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _send(self, reply: Reply) -> None:
+            self._drain()
+            data = json.dumps(reply.payload, default=str).encode("utf-8")
+            self.send_response(reply.status)
+            self._headers("application/json; charset=utf-8", len(data))
+            if reply.cookie is not None:
+                self.send_header("Set-Cookie", reply.cookie)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _drain(self) -> None:
+            if getattr(self, "_body_read", False):
+                return
+            self._body_read = True
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError):
+                return
+            if 0 < length <= MAX_REPORT:
+                self.rfile.read(length)
+
+        def _request(self, body: dict[str, Any] | None) -> Request:
+            url = urlparse(self.path)
+            cookies = {}
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                if "=" in part:
+                    k, v = part.strip().split("=", 1)
+                    cookies[k] = v
+            auth = self.headers.get("Authorization") or ""
+            return Request(self.command, url.path, parse_qs(url.query), body, self.client_address[0],
+                           cookies.get(COOKIE, ""), auth[7:].strip() if auth.lower().startswith("bearer ") else "")
+
+        def _guard(self) -> bool:
+            if not host_ok(self.headers.get("Host") or "", names):
+                self._send(Reply(403, {"ok": False, "error": "Host not allowed. Open the server by its IP address."}))
+                return False
+            return True
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._guard():
+                return
+            path = urlparse(self.path).path
+            if path in ("/", "/login") or path.startswith("/machine/"):
+                self.send_response(200)
+                self._headers("text/html; charset=utf-8", len(page))
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", PAGE_CSP)
+                self.end_headers()
+                self.wfile.write(page)
+                return
+            self._send(api.handle(self._request(None)))
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._guard():
+                return
+            if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(Reply(415, {"ok": False, "error": "Send JSON (Content-Type: application/json)."}))
+                return
+            limit = MAX_REPORT if urlparse(self.path).path == "/api/agent/report" else MAX_BODY
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > limit:
+                self.close_connection = True
+                self._send(Reply(413, {"ok": False, "error": f"Body must be at most {limit} bytes."}))
+                return
+            self._body_read = True
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                self._send(Reply(400, {"ok": False, "error": "Body is not valid JSON."}))
+                return
+            if not isinstance(body, dict):
+                self._send(Reply(400, {"ok": False, "error": "Body must be a JSON object."}))
+                return
+            self._send(api.handle(self._request(body)))
+
+        def do_PUT(self) -> None:  # noqa: N802
+            self._send(Reply(405, {"ok": False, "error": "Method not allowed."}))
+
+        do_DELETE = do_PATCH = do_OPTIONS = do_PUT  # noqa: N815
+
+    return Handler
+
+
+def make_server(store: Store, host: str = "0.0.0.0", port: int = DEFAULT_PORT, tls: tuple[str, str] | None = None,
+                extra_hosts: list[str] | None = None, page: bytes | None = None) -> ThreadingHTTPServer:
+    api = FleetApi(store, secure_cookie=tls is not None)
+    server = ThreadingHTTPServer((host, port), make_handler(api, page if page is not None else fleet_page(),
+                                                            allowed_hosts(extra_hosts)))
+    server.daemon_threads = True
+    if tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(tls[0], tls[1])
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    return server
+
+
+def lan_urls(port: int, scheme: str = "http") -> list[str]:
+    """Addresses other machines can try to reach this server on."""
+    try:
+        from smartpm.usage import local_ips
+
+        ips = local_ips()
+    except Exception:
+        ips = []
+    return [f"{scheme}://{ip}:{port}" for ip in ips] or [f"{scheme}://{socket.gethostname()}:{port}"]

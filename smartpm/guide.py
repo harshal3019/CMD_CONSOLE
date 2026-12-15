@@ -313,6 +313,38 @@ Your assistant calls `/v1/plan`, reads out the `say` sentence ("I will install .
 ahead?") and calls `/v1/confirm` only after you say yes. Only this computer can reach it.
 Details and a Python example: the README, section "Local API for voice assistants".
 """),
+    Topic("team", "Central dashboard for many machines", "server, join, report, link, usage: every machine's load and packages in one place.", """
+**What it is:** one computer runs the dashboard; every other computer joins it once. The admin
+sees all machines; each person signs in and sees only their own machine: its IP address, system,
+the CPU and memory each installed package uses, installed packages, updates and recent changes.
+
+**Step 1 (admin, once): start the server**
+
+    smartpm server start
+
+It prints the address (for example `http://10.0.0.5:8800`), the join code and, the first time,
+the admin password. Keep it running; open port 8800 in that computer's firewall.
+
+**Step 2 (each machine, once): join**
+
+    smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+
+It prints this machine's dashboard link (`http://10.0.0.5:8800/machine/<its IP>`), a username
+and a password. **Save the password**: it is shown once and never stored in plain text.
+
+**Step 3: use it.** After every install, upgrade or uninstall smartpm sends a fresh report and
+prints your link. Other commands:
+
+    smartpm link                  # your link and username again
+    smartpm link --new-password   # forgot the password
+    smartpm report                # send a fresh report now (--every 15 keeps sending)
+    smartpm usage                 # the same load figures, here in the terminal
+
+Admin commands: `smartpm server join-code` (--new to change it), `smartpm server users`,
+`smartpm server reset-password <user>`. The dashboard only shows; it cannot install anything.
+Plain HTTP can be read on the network: on shared networks start the server with
+`--tls-cert` and `--tls-key`.
+"""),
     Topic("scripts", "Scripts and scheduled tasks", "--yes, --json, --silent, exit codes.", """
     smartpm --yes install git            # answer yes to every question
     smartpm --json outdated              # machine-readable output (every command)
@@ -393,6 +425,16 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("audit", "Who changed what, when"),
         ("sbom", "Everything installed, as a CycloneDX file"),
     ]),
+    ("Central dashboard (many machines)", [
+        ("server start", "Run the dashboard for all machines (admin)"),
+        ("server join-code", "The code machines need to join"),
+        ("server users", "Sign-ins and their machines"),
+        ("server reset-password", "A new password for a user"),
+        ("join", "Connect this machine; shows link, username, password"),
+        ("report", "Send this machine's load and packages now"),
+        ("link", "This machine's dashboard link; --new-password"),
+        ("usage", "CPU, memory and disk, and the load of each package"),
+    ]),
     ("smartpm itself", [
         ("serve", "Local API for a voice assistant"),
         ("self-update", "Update smartpm"),
@@ -415,6 +457,8 @@ ALIASES = {
     "policy": "safety", "audit": "safety", "sbom": "safety", "security": "safety",
     "claude": "ai", "llm": "ai", "explain": "ai",
     "serve": "jarvis", "voice": "jarvis", "api": "jarvis",
+    "server": "team", "join": "team", "report": "team", "link": "team", "usage": "team", "fleet": "team",
+    "admin": "team", "machines": "team", "load": "team", "password": "team", "login": "team",
     "json": "scripts", "yes": "scripts", "silent": "scripts", "exit-codes": "scripts", "automation": "scripts",
     "doctor": "problems", "error": "problems", "errors": "problems", "troubleshooting": "problems", "fix-path": "problems",
     "manual": "start", "self-update": "start",

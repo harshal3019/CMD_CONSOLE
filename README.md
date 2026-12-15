@@ -63,7 +63,7 @@ PATH. Run `python -m smartpm doctor --fix-path`, then open a new terminal.
 
 `smartpm self-update --check` only reports whether a newer version exists (read from PyPI).
 
-Requires Python 3.10+ (except the exe). Runtime dependencies: `typer`, `rich`, `httpx`, `pyyaml`.
+Requires Python 3.10+ (except the exe). Runtime dependencies: `typer`, `rich`, `httpx`, `pyyaml`, `psutil`.
 
 ### Development
 
@@ -120,6 +120,8 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | Command | Purpose |
 |---|---|
 | `smartpm help [topic\|commands\|<command>]` | Built-in guide: topics explained step by step (find, install, names, undo, project, machine, ...), every command grouped by purpose |
+| `smartpm server start` / `join` / `report` / `link` | Central dashboard: every machine's IP, system, load per package, installed and outdated packages; admin sees all, each user their own (see below) |
+| `smartpm usage` | CPU, memory, disks, and the load of each installed package, here |
 | `smartpm doctor [--fix-path]` | Which managers are available, their versions, and the exact command to install missing ones; warns when the `smartpm` command itself is not on PATH, `--fix-path` adds it (user PATH, no admin) |
 | `smartpm find <words> [-e eco] [--limit N]` | Search every available manager at once, best match first, with the exact `smartpm install ...` command for each hit; in a terminal, type a number to install it |
 | `smartpm search <q> [-e eco]` | Search all available ecosystems (raw results per manager) |
@@ -449,6 +451,44 @@ holds no data; every data call needs a bearer token that is **new for each run**
 the link's `#t=` fragment, which browsers never send to a server, and the page keeps it only for
 that tab). The page has a strict Content-Security-Policy (no outside scripts, no framing) and
 writes all text with `textContent`.
+
+## Central dashboard for many machines (`smartpm server`)
+
+One computer runs the dashboard; every other computer joins it once. The **admin** sees every
+machine; each **user** signs in and sees only their own machine, at `<server>/machine/<its IP>`:
+IP addresses, OS, processor, memory, disks, CPU/memory load over time, **the CPU and memory each
+installed package uses**, installed packages and waiting updates from every manager, and smartpm's
+recent changes.
+
+```powershell
+# admin, once (keep it running; open port 8800 in the firewall)
+smartpm server start              # prints the address, the join code and (first start) the admin password
+
+# each machine, once
+smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+#   Dashboard: http://10.0.0.5:8800/machine/10.0.0.23
+#   Username:  alex
+#   Password:  ****************   (shown once; never stored in plain text)
+```
+
+After every successful `install`, `upgrade` or `uninstall`, smartpm sends a fresh report in the
+background and prints `Your dashboard: <link> (sign in as <user>)` (in `--json`: a `dashboard` key).
+`smartpm report` sends one now (`--every 15` keeps sending), `smartpm link` shows the link again,
+`smartpm link --new-password` replaces a forgotten password, `smartpm link --leave` disconnects.
+Admin: `smartpm server join-code [--new]`, `smartpm server users`, `smartpm server reset-password <user>`.
+
+`smartpm usage` shows the same load figures in the terminal. Load per package comes from the
+program's path: the "Installed apps" registry entries (winget, Chocolatey, installers), Scoop,
+Store apps, smartpm's own installs, Homebrew and `.app` bundles, and `dpkg`/`rpm`/`pacman` on Linux;
+a program smartpm can't place is listed as "program only". It needs `psutil`.
+
+Security: passwords are PBKDF2-SHA256 hashes, machine tokens and sessions SHA-256 hashes; joining
+needs the join code, reports need the machine's own token, wrong passwords and join codes are rate
+limited. Sessions are `HttpOnly; SameSite=Strict` cookies, every POST must be JSON (no cross-site
+requests), the page loads nothing from outside, has a strict CSP and renders data as text. The
+dashboard is read-only: it cannot install or remove anything. **Plain HTTP can be read on the
+network**: on shared networks start it with `--tls-cert cert.pem --tls-key key.pem` (machines
+with a private CA join with `--cafile ca.pem`).
 
 ## Local API for voice assistants (`smartpm serve`)
 

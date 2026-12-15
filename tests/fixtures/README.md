@@ -69,3 +69,4 @@ emails removed.
 | `pypi/numpy_trimmed.json` | `https://pypi.org/pypi/numpy/json` (1.26.4, 2.2.6, 2.5.5: some wheels + sdists) | `requires_python`, wheel tags, sdist-only builds, version pick |
 | `npm/packument_eslint_trimmed.json` | `https://registry.npmjs.org/eslint` (8.57.1, 10.17.0) | `engines.node` ranges |
 | `npm/packument_fsevents_trimmed.json` | `https://registry.npmjs.org/fsevents` (2.3.3) | `os: ["darwin"]` block |
+| `npm/outdated_error_enoent.json` | `npm outdated -g --json`, npm 10.9, Windows, no global folder yet (user path shortened to `u`) | npm's error object is not a package |

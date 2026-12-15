@@ -18,6 +18,7 @@ reference (every option, the architecture, how each feature was tested) see the
 - [11. Free up disk space](#11-free-up-disk-space)
 - [12. Claude suggestions (optional)](#12-claude-suggestions-optional)
 - [13. Voice assistant API](#13-voice-assistant-api)
+- [13a. One dashboard for all machines](#13a-one-dashboard-for-all-machines)
 - [14. Policies for a team or company](#14-policies-for-a-team-or-company)
 - [15. Scripts and scheduled tasks](#15-scripts-and-scheduled-tasks)
 - [16. Where smartpm keeps its files](#16-where-smartpm-keeps-its-files)
@@ -522,6 +523,54 @@ Other calls: `POST /v1/recommend` `{"task": "pdf editor"}`, `POST /v1/check`
 `{"ref": "pip:requests"}`, `GET /v1/history`, `GET /v1/health`. A plan works once, within 5
 minutes. Only programs on this computer can connect; every call except health needs the token.
 `smartpm serve --new-token` replaces a leaked token.
+
+---
+
+## 13a. One dashboard for all machines
+
+Use this when you look after several computers (an office, a lab). One computer runs the
+dashboard; the others join it once.
+
+**On the admin computer (once):**
+
+```powershell
+smartpm server start
+```
+
+It prints the address to share (for example `http://10.0.0.5:8800`), the **join code**, and the
+first time the **admin username and password**. Save the password: it is shown only once. Keep
+the window open (or run it as a scheduled task) and allow port 8800 in Windows Firewall.
+
+**On every other computer (once):**
+
+```powershell
+smartpm join http://10.0.0.5:8800 --code ABCD-EFGH-JKLM
+```
+
+It prints this computer's own link, `http://10.0.0.5:8800/machine/<its IP address>`, a username
+and a password. **Save the password**; it is shown once. Open the link and sign in: you see only
+this computer. The admin signs in with the admin account and sees every computer.
+
+**What the dashboard shows:** the IP address, OS, processor, memory, disks, CPU and memory over
+time, which installed package is using how much CPU and memory, every installed package, waiting
+updates (with the `smartpm upgrade` command), and recent changes.
+
+**Every day:** nothing to do. After each install, upgrade or uninstall smartpm updates the
+dashboard and prints `Your dashboard: <link>`. Other commands:
+
+| Command | What it does |
+|---|---|
+| `smartpm link` | Your link and username again |
+| `smartpm link --new-password` | Forgot the password: get a new one |
+| `smartpm report` | Send fresh figures now (`--every 15`: every 15 minutes) |
+| `smartpm usage` | The same load figures in this terminal |
+| `smartpm link --leave` | Stop reporting to the dashboard |
+| `smartpm server join-code --new` | (admin) a new join code; the old one stops working |
+| `smartpm server users` | (admin) every sign-in and its computer |
+| `smartpm server reset-password <user>` | (admin) a new password for someone |
+
+The dashboard only shows information; it cannot install or remove anything. On a shared network,
+start the server with `--tls-cert` and `--tls-key` so passwords travel encrypted.
 
 ---
 

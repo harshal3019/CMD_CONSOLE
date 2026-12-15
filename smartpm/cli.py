@@ -42,6 +42,9 @@ app.add_typer(policy_app, name="policy")
 bundle_app = typer.Typer(help="Offline installs: download a setup file's packages into a folder, install them without internet.",
                          no_args_is_help=True)
 app.add_typer(bundle_app, name="bundle")
+server_app = typer.Typer(help="Central dashboard for many machines: start it, show the join code, manage sign-ins.",
+                         no_args_is_help=True)
+app.add_typer(server_app, name="server")
 
 console = Console(highlight=False, soft_wrap=False)
 err_console = Console(stderr=True, highlight=False)
@@ -78,6 +81,22 @@ engine_factory: Callable[[], Engine] = default_engine
 def emit_json(data: Any) -> None:
     """Write JSON to stdout (no Rich markup)."""
     sys.stdout.write(json.dumps(to_dict(data), indent=2, default=str) + "\n")
+
+
+def dashboard_after(outcomes: list) -> dict[str, Any] | None:
+    """After a change: send a fresh report to the central dashboard (in the background) and show its link."""
+    from smartpm import agent
+
+    if not any(getattr(o, "ok", False) and not getattr(o, "skipped", False) for o in outcomes):
+        return None
+    cfg = agent.load()
+    if not cfg:
+        return None
+    sent = agent.report_in_background()
+    board = {"link": agent.link_for(cfg), "username": cfg.get("username"), "report_sent": sent}
+    if not STATE["json"]:
+        console.print(f"Your dashboard: {board['link']}  (sign in as {board['username']})", markup=False, soft_wrap=True)
+    return board
 
 
 def handle_errors(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -614,8 +633,9 @@ def install(
         outcomes.append(outcome)
         if not STATE["json"]:
             print_outcome(outcome)
+    board = dashboard_after(outcomes)
     if STATE["json"]:
-        emit_json({"results": outcomes})
+        emit_json({"results": outcomes, **({"dashboard": board} if board else {})})
     code = outcomes_exit(outcomes)
     raise typer.Exit(code)
 
@@ -636,8 +656,9 @@ def uninstall(refs: list[str], project: bool = PROJECT_OPT) -> None:
             outcomes.append(ActionOutcome(ref.ecosystem or "?", ref.name, "uninstall", False, message=exc.message))
         if not STATE["json"]:
             print_outcome(outcomes[-1])
+    board = dashboard_after(outcomes)
     if STATE["json"]:
-        emit_json({"results": outcomes})
+        emit_json({"results": outcomes, **({"dashboard": board} if board else {})})
     raise typer.Exit(outcomes_exit(outcomes))
 
 
@@ -686,12 +707,14 @@ def upgrade(
         raise SmartpmError("Nothing to upgrade.", hint="smartpm upgrade <pkg>   or   smartpm upgrade --all")
     summary = {"upgraded": sum(1 for o in outcomes if o.ok and not o.skipped), "skipped": sum(1 for o in outcomes if o.skipped),
                "blocked": sum(1 for o in outcomes if o.blocked), "failed": sum(1 for o in outcomes if not o.ok and not o.blocked)}
-    if STATE["json"]:
-        emit_json({"results": outcomes, "summary": summary, **({"explanations": explanations} if explanations else {})})
-    else:
+    if not STATE["json"]:
         for o in outcomes:
             print_outcome(o)
         console.print(f"{summary['upgraded']} upgraded, {summary['skipped']} skipped, {summary['blocked']} blocked, {summary['failed']} failed.")
+    board = dashboard_after(outcomes)
+    if STATE["json"]:
+        emit_json({"results": outcomes, "summary": summary, **({"explanations": explanations} if explanations else {}),
+                   **({"dashboard": board} if board else {})})
     raise typer.Exit(outcomes_exit(outcomes))
 
 
@@ -1206,6 +1229,221 @@ def dashboard_cmd(
         pass
     finally:
         server.server_close()
+
+
+def print_login(title: str, username: str, password: str, link: str) -> None:
+    console.print(title, markup=False)
+    console.print(f"  Dashboard: {link}", markup=False, soft_wrap=True)
+    console.print(f"  Username:  {username}", markup=False)
+    console.print(f"  Password:  {password}", markup=False)
+    console.print("  Save the password now: smartpm shows it only once and does not keep it.", style="yellow", markup=False)
+
+
+@server_app.command("start")
+@handle_errors
+def server_start(
+    host: str = typer.Option("0.0.0.0", "--host", help="Address to listen on (0.0.0.0 = every network adapter)."),
+    port: int = typer.Option(8800, "--port", min=1, max=65535),
+    tls_cert: Optional[str] = typer.Option(None, "--tls-cert", help="Certificate file (PEM) for HTTPS."),
+    tls_key: Optional[str] = typer.Option(None, "--tls-key", help="Private key file (PEM) for HTTPS."),
+    public_host: Optional[list[str]] = typer.Option(None, "--public-host", help="A DNS name people use to open the server (repeatable)."),
+) -> None:
+    """Run the central dashboard. Other machines join it with: smartpm join <address> --code <code>"""
+    from smartpm import fleet
+
+    if bool(tls_cert) != bool(tls_key):
+        raise SmartpmError("Give both --tls-cert and --tls-key, or neither.")
+    store = fleet.Store(fleet.server_db_path())
+    admin_pw = store.ensure_admin()
+    try:
+        server = fleet.make_server(store, host, port, (tls_cert, tls_key) if tls_cert else None, public_host)
+    except OSError as exc:
+        raise SmartpmError(f"Cannot listen on {host}:{port}: {exc}", hint="Another program uses the port? Try --port 8801.") from exc
+    scheme = "https" if tls_cert else "http"
+    urls = [f"{scheme}://127.0.0.1:{port}"] if host in ("127.0.0.1", "localhost") else fleet.lan_urls(port, scheme)
+    code = store.join_code()
+    if STATE["json"]:
+        emit_json({"urls": urls, "join_code": code, **({"admin": {"username": fleet.ADMIN, "password": admin_pw}} if admin_pw else {})})
+        sys.stdout.flush()
+    else:
+        console.print("smartpm central dashboard is running (Ctrl+C stops it).", markup=False)
+        for u in urls:
+            console.print(f"  Open: {u}", markup=False)
+        console.print(f"  Join code: {code}", markup=False)
+        console.print(f"  On each machine: smartpm join {urls[0]} --code {code}", markup=False, soft_wrap=True)
+        if admin_pw:
+            print_login("Admin sign-in (first start):", fleet.ADMIN, admin_pw, urls[0])
+        if not tls_cert:
+            console.print("  Plain HTTP: anyone on this network can read the traffic. Use --tls-cert/--tls-key on shared networks.",
+                          style="dim", markup=False)
+        if host not in ("127.0.0.1", "localhost"):
+            console.print(f"  Other machines need port {port} open in this computer's firewall.", style="dim", markup=False)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+@server_app.command("join-code")
+@handle_errors
+def server_join_code(new: bool = typer.Option(False, "--new", help="Make a new code; the old one stops working.")) -> None:
+    """Show the code machines need to join this server."""
+    from smartpm import fleet
+
+    code = fleet.Store(fleet.server_db_path()).join_code(renew=new)
+    if STATE["json"]:
+        emit_json({"join_code": code})
+    else:
+        console.print(code, markup=False)
+
+
+@server_app.command("users")
+@handle_errors
+def server_users() -> None:
+    """List sign-ins and the machine each one sees."""
+    from smartpm import fleet
+
+    rows = fleet.Store(fleet.server_db_path()).users()
+    if STATE["json"]:
+        emit_json({"users": rows})
+        return
+    from datetime import datetime
+
+    table = make_table("User", "Role", "Machine", "IP address", "Last report")
+    for r in rows:
+        last = datetime.fromtimestamp(r["last_seen"]).strftime("%Y-%m-%d %H:%M") if r["last_seen"] else "-"
+        table.add_row(r["username"], r["role"], r["hostname"] or ("all" if r["role"] == "admin" else "-"), r["seen_ip"] or "-", last)
+    console.print(table)
+
+
+@server_app.command("reset-password")
+@handle_errors
+def server_reset_password(username: str = typer.Argument(..., help="admin, or a machine's user.")) -> None:
+    """Give a user a new password (shown once). Their open sessions end."""
+    from smartpm import fleet
+
+    pw = fleet.Store(fleet.server_db_path()).reset_password(username)
+    if STATE["json"]:
+        emit_json({"username": username, "password": pw})
+    else:
+        console.print(f"New password for {username}: {pw}", markup=False)
+        console.print("Save it now: smartpm shows it only once.", style="yellow", markup=False)
+
+
+@app.command("join")
+@handle_errors
+def join_cmd(
+    url: str = typer.Argument(..., help="The server address, e.g. http://10.0.0.5:8800"),
+    code: str = typer.Option(..., "--code", help="Join code (the admin runs: smartpm server join-code)."),
+    cafile: Optional[str] = typer.Option(None, "--cafile", help="CA certificate to trust, for a server with its own HTTPS certificate."),
+) -> None:
+    """Connect this machine to a central smartpm dashboard; shows your link, username and password."""
+    from smartpm import agent
+
+    got = agent.join(url, code, cafile)
+    sent = None
+    try:
+        sent = agent.send(engine_factory())
+        got["link"] = sent["link"]
+    except SmartpmError as exc:
+        got["report_error"] = exc.message
+    if STATE["json"]:
+        emit_json(got)
+        return
+    print_login("This machine joined the smartpm dashboard.", got["username"], got["password"], got["link"])
+    if sent is None:
+        console.print(f"  First report failed: {got.get('report_error')}. Run: smartpm report", style="yellow", markup=False)
+    console.print("  From now on every install, upgrade and uninstall updates it. Show the link again: smartpm link",
+                  style="dim", markup=False)
+
+
+@app.command("report")
+@handle_errors
+def report_cmd(
+    every: int = typer.Option(0, "--every", min=0, help="Keep sending every N minutes (0 = once)."),
+    quiet: bool = typer.Option(False, "--quiet", help="Print nothing (used after installs)."),
+) -> None:
+    """Send this machine's system, load and packages to the central dashboard now."""
+    import time
+
+    from smartpm import agent
+
+    while True:
+        try:
+            got = agent.send(engine_factory())
+            if STATE["json"] and not quiet:
+                emit_json(got)
+            elif not quiet:
+                console.print(f"Report sent ({got['installed']} packages). Dashboard: {got['link']}", markup=False, soft_wrap=True)
+                for eco, msg in got["errors"].items():
+                    console.print(f"  {eco}: {msg}", style="yellow", markup=False)
+        except SmartpmError:
+            if not every:
+                if quiet:
+                    raise typer.Exit(EXIT_FAILED)
+                raise
+        if not every:
+            return
+        time.sleep(every * 60)
+
+
+@app.command("link")
+@handle_errors
+def link_cmd(
+    new_password: bool = typer.Option(False, "--new-password", help="Get a new password from the server (the old one stops working)."),
+    leave: bool = typer.Option(False, "--leave", help="Disconnect this machine from the server."),
+) -> None:
+    """Show this machine's dashboard link and username."""
+    from smartpm import agent
+
+    if leave:
+        gone = agent.leave()
+        if STATE["json"]:
+            emit_json({"left": gone})
+        else:
+            console.print("This machine no longer reports to the dashboard." if gone else "This machine had not joined a dashboard.", markup=False)
+        return
+    if new_password:
+        got = agent.new_password()
+        if STATE["json"]:
+            emit_json(got)
+        else:
+            print_login("New sign-in for your dashboard:", got["username"], got["password"], got["link"])
+        return
+    cfg = agent.load()
+    if not cfg:
+        raise SmartpmError("This machine has not joined a smartpm dashboard.", hint="smartpm join <server address> --code <join code>")
+    out = {"link": agent.link_for(cfg), "username": cfg.get("username"), "server": cfg["url"]}
+    if STATE["json"]:
+        emit_json(out)
+    else:
+        console.print(f"Dashboard: {out['link']}", markup=False, soft_wrap=True)
+        console.print(f"Username:  {out['username']}   (forgot the password? smartpm link --new-password)", markup=False)
+
+
+@app.command("usage")
+@handle_errors
+def usage_cmd(top: int = typer.Option(15, "--top", min=1, max=100, help="How many packages to list.")) -> None:
+    """What is using this machine: CPU, memory, disks, and the load of each installed package."""
+    from smartpm import usage
+
+    snap = usage.snapshot(top=top)
+    if STATE["json"]:
+        emit_json(snap)
+        return
+    console.print(f"{snap['hostname']}  ({', '.join(snap['ips']) or 'no network'})  {snap['os']}", markup=False)
+    console.print(f"CPU {snap['cpu_percent']}% of {snap['cpu_count']} cores   memory {snap['ram_percent']}% "
+                  f"({snap['ram_used_mb'] // 1024} of {snap['ram_total_mb'] // 1024} GB)   {snap['process_count']} programs", markup=False)
+    for d in snap["disks"]:
+        console.print(f"disk {d['mount']}  {d['used_gb']} of {d['total_gb']} GB ({d['percent']}%)", markup=False)
+    table = make_table("Package / program", "Found by", "CPU %", "Memory MB", "Processes")
+    for p in snap["packages"]:
+        table.add_row(p["package"], "program only" if p["source"] == "process" else p["source"], f"{p['cpu']}",
+                      f"{p['ram_mb']}", str(p["processes"]))
+    console.print(table)
+    console.print("CPU is the share of the whole machine (all cores = 100%).", style="dim", markup=False)
 
 
 COMPLETION_SHELLS = ("powershell", "pwsh", "bash", "zsh", "fish")

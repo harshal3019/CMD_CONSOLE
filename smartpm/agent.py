@@ -1,0 +1,184 @@
+"""The machine side of the central dashboard: ``smartpm join``, ``smartpm report``, ``smartpm link``.
+
+``join`` stores the server address and this machine's token in ``fleet.json`` in the smartpm data
+folder (owner-only file permissions where the OS has them). The password is never stored.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import httpx
+
+from smartpm import __version__
+from smartpm.errors import SmartpmError
+from smartpm.paths import data_dir
+
+if TYPE_CHECKING:
+    from smartpm.engine import Engine
+
+TIMEOUT = 20.0
+
+
+def config_path() -> Path:
+    return data_dir() / "fleet.json"
+
+
+def load() -> dict[str, Any] | None:
+    try:
+        cfg = json.loads(config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return cfg if isinstance(cfg, dict) and cfg.get("url") and cfg.get("token") else None
+
+
+def save(cfg: dict[str, Any]) -> None:
+    path = config_path()
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, path)
+
+
+def link_for(cfg: dict[str, Any]) -> str:
+    return f"{cfg['url']}/machine/{cfg.get('ip') or ''}".rstrip("/")
+
+
+def _client(cfg: dict[str, Any] | None = None, cafile: str | None = None) -> httpx.Client:
+    verify: Any = (cafile or (cfg or {}).get("cafile")) or True
+    return httpx.Client(timeout=TIMEOUT, verify=verify, follow_redirects=False,
+                        headers={"User-Agent": f"smartpm/{__version__}"})
+
+
+def _post(client: httpx.Client, url: str, body: dict[str, Any], token: str | None = None) -> dict[str, Any]:
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        r = client.post(url, json=body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise SmartpmError(f"Cannot reach the smartpm server at {url}: {exc}",
+                           hint="Check the address and that `smartpm server start` is running there "
+                                "(and that its port is open in the firewall).") from exc
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code != 200 or not data.get("ok"):
+        raise SmartpmError(f"The smartpm server said: {data.get('error') or f'HTTP {r.status_code}'}")
+    return data
+
+
+def normalise_url(url: str) -> str:
+    url = url.strip().rstrip("/")
+    if "://" not in url:
+        url = "http://" + url
+    if not url.startswith(("http://", "https://")):
+        raise SmartpmError(f"Not a server address: {url}", hint="Example: http://10.0.0.5:8800")
+    return url
+
+
+def join(url: str, code: str, cafile: str | None = None) -> dict[str, Any]:
+    """Register this machine. Returns username, password (shown once) and the dashboard link."""
+    from smartpm.usage import os_user
+
+    url = normalise_url(url)
+    with _client(cafile=cafile) as c:
+        data = _post(c, url + "/api/agent/join", {"code": code, "hostname": socket.gethostname(), "user": os_user()})
+    cfg = {"url": url, "machine_id": data["machine_id"], "token": data["token"], "username": data["username"],
+           "ip": data["ip"], "cafile": cafile}
+    save(cfg)
+    return {"username": data["username"], "password": data["password"], "link": link_for(cfg), "url": url}
+
+
+def leave() -> bool:
+    try:
+        config_path().unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def new_password() -> dict[str, Any]:
+    cfg = load()
+    if not cfg:
+        raise SmartpmError("This machine has not joined a smartpm server.",
+                           hint="smartpm join <server address> --code <join code>")
+    with _client(cfg) as c:
+        data = _post(c, cfg["url"] + "/api/agent/password", {}, cfg["token"])
+    cfg["ip"] = data.get("ip") or cfg.get("ip")
+    save(cfg)
+    return {"username": data["username"], "password": data["password"], "link": link_for(cfg)}
+
+
+def collect(engine: Engine, sample: float = 1.0) -> dict[str, Any]:
+    """Everything the dashboard shows about this machine."""
+    from smartpm import status, usage
+
+    report: dict[str, Any] = {"system": usage.snapshot(sample), "installed": {}, "outdated": {}, "errors": {}}
+    env = status.environment()
+    report["smartpm"] = {"version": env["smartpm"], "python": env["python"], "admin": env["admin"]}
+    rows = status.backend_rows(engine)
+    report["managers"] = [{"ecosystem": r["ecosystem"], "display": r["display"], "available": r["available"],
+                           "version": r["version"]} for r in rows if r["supported"]]
+    backends = [b for b in engine.registry.all() if b.supported_platform() and b.available()]
+
+    def one(b) -> None:
+        try:
+            report["installed"][b.name] = [[p.name, p.version] for p in b.installed()]
+        except Exception as exc:  # one broken manager must not hide the others
+            report["errors"][b.name] = f"list failed: {exc}"
+            return
+        try:
+            report["outdated"][b.name] = [[o.name, o.current, o.latest] for o in b.outdated()]
+        except Exception as exc:
+            report["errors"][b.name] = f"outdated failed: {exc}"
+
+    by_tool: dict[str, list] = {}
+    for b in backends:  # managers sharing a tool (winget, msstore) take turns
+        by_tool.setdefault(b.tool or b.name, []).append(b)
+    with ThreadPoolExecutor(max_workers=max(1, min(6, len(by_tool)))) as pool:
+        list(pool.map(lambda bs: [one(b) for b in bs], by_tool.values()))
+    report["history"] = [{"when": h.ts, "op": h.op, "package": f"{h.ecosystem}:{h.name}",
+                          "from": h.from_version, "to": h.to_version, "status": h.status}
+                         for h in engine.history(15)]
+    return report
+
+
+def send(engine: Engine) -> dict[str, Any]:
+    cfg = load()
+    if not cfg:
+        raise SmartpmError("This machine has not joined a smartpm server.",
+                           hint="smartpm join <server address> --code <join code>")
+    report = collect(engine)
+    with _client(cfg) as c:
+        data = _post(c, cfg["url"] + "/api/agent/report", {"report": report}, cfg["token"])
+    if data.get("ip") and data["ip"] != cfg.get("ip"):
+        cfg["ip"] = data["ip"]
+        save(cfg)
+    return {"link": link_for(cfg), "username": cfg.get("username"), "installed":
+            sum(len(v) for v in report["installed"].values()), "errors": report["errors"]}
+
+
+def report_in_background() -> bool:
+    """Start ``smartpm report --quiet`` detached, so an install does not wait for it."""
+    if not load() or os.environ.get("SMARTPM_NO_REPORT"):
+        return False
+    cmd = [sys.executable, "report", "--quiet"] if getattr(sys, "frozen", False) else \
+        [sys.executable, "-m", "smartpm", "report", "--quiet"]
+    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED, NEW_GROUP, NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen(cmd, **kwargs)
+        return True
+    except OSError:
+        return False

@@ -158,6 +158,8 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SMARTPM_HOME", str(tmp_path / "home"))
     # Direct installs must never edit the real user PATH from a test.
     monkeypatch.setenv("SMARTPM_NO_PATH_UPDATE", "1")
+    # No background update checks (they start a detached smartpm) unless a test enables them.
+    monkeypatch.setenv("SMARTPM_NO_UPDATE_CHECK", "1")
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "SMARTPM_LLM", "SMARTPM_LLM_MODEL"):

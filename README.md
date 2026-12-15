@@ -138,6 +138,7 @@ Versions with an epoch (`1:2.43.0`) compare epoch first, as dpkg and rpm do.
 | `smartpm dashboard [--port N] [--no-browser]` | Browser dashboard on 127.0.0.1: managers, installed, updates, history; search, install, update, uninstall and undo, each as a plan you confirm |
 | `smartpm serve [--port N] [--show-token] [--new-token]` | Local HTTP/JSON API (127.0.0.1 + token) for voice assistants: recommend, check, plan, confirm |
 | `smartpm list [-e eco]` / `outdated` | Installed / upgradable packages across ecosystems |
+| `smartpm updates [--refresh]` | Waiting updates from the daily background check, and which new versions would not run on this machine |
 | `smartpm pin <ref>[@ver]` / `unpin` / `pins` | Pin in smartpm *and* the native tool where it supports it (winget pin, scoop hold, choco pin) |
 | `smartpm history` / `rollback [id]` | Every change with from/to versions; undo the last (or a specific) change |
 | `smartpm use <ref>@<version>` | Switch a side-by-side app (`gh:`/`url:`) to another installed version |
@@ -510,6 +511,22 @@ join code, and after a reinstall it gets its old dashboard entry and username ba
 is kept). The key is shown on the dashboard; the secret goes only to the server, which stores a
 hash of it and refuses the same key with another secret. `smartpm server start --require-join-code`
 turns license-only joining off. Keep the file private: a copy of it can report as this machine.
+
+**Update notices.** Once a day smartpm checks every available package manager for updates in the
+background (a hidden `smartpm updates --refresh --quiet`, so no command waits; offline it tries
+again an hour later). For Python and Node.js packages it also runs the install readiness check on
+the newest version (Python/Node.js version, OS, CPU; up to 40 per day). Any smartpm command then
+prints one line, at most every 6 hours, on stderr:
+
+```text
+smartpm: 185 updates available, 1 of them won't run on this machine. Details: smartpm updates
+```
+
+`smartpm updates` lists them, issues first, with the fix ("won't run: torch 2.6 needs Python
+>=3.14 ... Fix: smartpm install pypi:torch@2.5"), and says when a newer smartpm is out. Reports to
+the central dashboard carry the result: the machine list shows an **issues** badge and a newer
+**smartpm** badge per machine, the totals show "Update issues", and each machine's Updates list
+marks the versions that would not run there. `SMARTPM_NO_UPDATE_CHECK=1` turns it all off.
 
 `smartpm usage` shows the same load figures in the terminal. Load per package comes from the
 program's path: the "Installed apps" registry entries (winget, Chocolatey, installers), Scoop,

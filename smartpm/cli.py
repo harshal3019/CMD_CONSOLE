@@ -87,8 +87,12 @@ def dashboard_after(outcomes: list) -> dict[str, Any] | None:
     """After a change: send a fresh report to the central dashboard (in the background) and show its link."""
     from smartpm import agent
 
-    if not any(getattr(o, "ok", False) and not getattr(o, "skipped", False) for o in outcomes):
+    done = [o for o in outcomes if getattr(o, "ok", False) and not getattr(o, "skipped", False)]
+    if not done:
         return None
+    from smartpm import updatecheck
+
+    updatecheck.forget({f"{o.ecosystem}:{o.name}" for o in done if o.op in ("upgrade", "uninstall")})
     cfg = agent.load()
     if not cfg:
         return None
@@ -237,12 +241,31 @@ def main_callback(
         license_notice()
     if ctx.invoked_subcommand not in NO_AUTO_JOIN:
         auto_join_notice()
+    if ctx.invoked_subcommand not in NO_UPDATE_NOTICE:
+        update_notice()
 
 
 #: Commands that never join the dashboard by themselves (they manage it, or only explain).
 NO_AUTO_JOIN = {"server", "join", "link", "report", "help", "completion", "self-update"}
 #: Commands that do not create this machine's license file (they only explain).
 NO_LICENSE = {"help", "completion"}
+#: Commands that do not print the "updates available" line (they show updates themselves, or run unattended).
+NO_UPDATE_NOTICE = {"help", "completion", "updates", "outdated", "upgrade", "self-update", "report", "server", "serve"}
+
+
+def update_notice() -> None:
+    """One line when updates are waiting (from the daily background check), at most every few hours."""
+    from smartpm import updatecheck
+
+    try:
+        if STATE["silent"] or STATE["json"]:  # scripts: keep the daily check going, print nothing
+            updatecheck.refresh_in_background()
+            return
+        text = updatecheck.notice()
+    except Exception:  # the notice must never break the command
+        return
+    if text:
+        err_console.print(text, style="yellow", markup=False, soft_wrap=True)
 
 
 def license_notice() -> None:
@@ -1551,6 +1574,47 @@ def usage_cmd(top: int = typer.Option(15, "--top", min=1, max=100, help="How man
                       f"{p['ram_mb']}", str(p["processes"]))
     console.print(table)
     console.print("CPU is the share of the whole machine (all cores = 100%).", style="dim", markup=False)
+
+
+@app.command("updates")
+@handle_errors
+def updates_cmd(
+    refresh: bool = typer.Option(False, "--refresh", help="Check now instead of showing the last daily check."),
+    quiet: bool = typer.Option(False, "--quiet", help="Print nothing (used by the background check)."),
+) -> None:
+    """Waiting updates, and which of them would not run on this machine (checked once a day)."""
+    from smartpm import updatecheck
+
+    data = None if refresh else updatecheck.load()
+    if data is None:
+        if not quiet and not STATE["json"]:
+            err_console.print("Checking every package manager for updates (this can take a minute)...",
+                              style="dim", markup=False)
+        data = updatecheck.check(engine_factory())
+    if quiet:
+        return
+    if STATE["json"]:
+        emit_json(data)
+        return
+    me = data.get("smartpm") or {}
+    console.print(f"Checked {str(data.get('checked', '?')).replace('T', ' ')[:16]} UTC: {data['updates']} update(s) waiting, "
+                  f"{data['issues']} won't run on this machine, {data['pinned']} pinned.", markup=False)
+    if data["items"]:
+        table = make_table("Ref", "Installed", "Newest", "On this machine")
+        order = sorted(data["items"], key=lambda i: (not i["issue"], i["pinned"], i["ref"].lower()))
+        for i in order:
+            status = ("won't run: " + i["issue"] + (f" Fix: {i['fix']}" if i.get("fix") else "")) if i["issue"] else \
+                "pinned (kept)" if i["pinned"] else "ready" if i["checked"] else "not checked"
+            table.add_row(i["ref"], i["current"] or "?", i["latest"] or "?", status)
+        console.print(table)
+        console.print("Upgrade: smartpm upgrade <ref>   All: smartpm upgrade --all --dry-run first. "
+                      "\"not checked\": only Python and Node.js packages are checked ahead.", style="dim", markup=False, soft_wrap=True)
+    if me.get("newer"):
+        console.print(f"smartpm {me['latest']} is available (you have {me['current']}): smartpm self-update", markup=False)
+    for eco, err in (data.get("errors") or {}).items():
+        console.print(f"{eco}: could not check ({err})", style="dim", markup=False, soft_wrap=True)
+    if not refresh:
+        console.print("smartpm checks once a day in the background. Check now: smartpm updates --refresh", style="dim", markup=False)
 
 
 @app.command("license")

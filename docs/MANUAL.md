@@ -231,7 +231,20 @@ smartpm --yes install git
 
 ### Upgrade
 
+You don't have to remember to look: once a day smartpm checks for updates in the background, and
+any smartpm command then shows one line (at most every 6 hours):
+
+```text
+smartpm: 5 updates available, 1 of them won't run on this machine. Details: smartpm updates
+```
+
+`smartpm updates` lists them and, for Python and Node.js packages, says which new version would
+not run on this computer and how to fix it. `smartpm updates --refresh` checks right now. If you
+use the central dashboard, the admin sees the same per computer (an "issues" badge). To turn the
+line off, set the environment variable `SMARTPM_NO_UPDATE_CHECK=1`.
+
 ```powershell
+smartpm updates                      # what is waiting, and what won't run here
 smartpm outdated                     # what is old
 smartpm upgrade pip:requests         # one package
 smartpm upgrade --all                # everything (pinned packages are skipped)
@@ -706,6 +719,7 @@ Useful environment variables:
 | `SMARTPM_HOME` | use another folder instead of the one above |
 | `SMARTPM_POLICY` | policy file path or https URL |
 | `SMARTPM_SERVER` | central dashboard to join automatically (`SMARTPM_JOIN_CODE` if it needs a code) |
+| `SMARTPM_NO_UPDATE_CHECK=1` | no daily update check and no "updates available" line |
 | `GITHUB_TOKEN` | more GitHub API requests per hour (60 → 5,000); sent only to api.github.com |
 | `ANTHROPIC_API_KEY` | enables the Claude features |
 | `SMARTPM_LLM=off` | turns the Claude features off |

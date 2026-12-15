@@ -149,10 +149,21 @@ it first, then continues. If it then says "open a new terminal", do that and run
 
 Add `@version` for an exact version. `smartpm find <name>` prints the reference for you.
 """),
-    Topic("update", "Keeping things up to date", "outdated, upgrade, pins, --explain.", """
+    Topic("update", "Keeping things up to date", "updates, outdated, upgrade, pins, --explain.", """
+**You are told automatically.** Once a day smartpm checks for updates in the background. When
+updates are waiting, any smartpm command prints one line (at most every 6 hours), for example:
+
+    smartpm: 5 updates available, 1 of them won't run on this machine. Details: smartpm updates
+
+`smartpm updates` lists them and says which new versions would not run on this machine (wrong
+Python or Node.js version, other OS) and how to fix that; it also says when a newer smartpm is
+out. `smartpm updates --refresh` checks now. The central dashboard shows the same per machine.
+Turn the line off with the environment variable `SMARTPM_NO_UPDATE_CHECK=1`.
+
 **1. See what is out of date**
 
-    smartpm outdated
+    smartpm updates                      # from the daily check, with "won't run here" warnings
+    smartpm outdated                     # ask every package manager now
     smartpm outdated -e winget
 
 **2. Update one, or everything**
@@ -434,6 +445,7 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("uninstall", "Remove packages"),
         ("use", "Switch a gh:/url: app to another installed version"),
         ("list", "What is installed"),
+        ("updates", "Waiting updates and which won't run here (daily check)"),
         ("outdated", "What can be updated"),
     ]),
     ("Undo and history", [
@@ -489,7 +501,7 @@ ALIASES = {
     "search": "find", "name": "find", "package-name": "find", "recommend": "find", "info": "find", "check": "find",
     "add": "install", "dry-run": "install", "version": "install",
     "prefix": "names", "prefixes": "names", "reference": "names", "refs": "names", "ecosystems": "names",
-    "upgrade": "update", "updates": "update", "outdated": "update", "pin": "update", "pins": "update", "unpin": "update",
+    "upgrade": "update", "updates": "update", "notification": "update", "notify": "update", "outdated": "update", "pin": "update", "pins": "update", "unpin": "update",
     "uninstall": "remove", "delete": "remove", "clean": "remove", "why": "remove", "duplicates": "remove",
     "rollback": "undo", "history": "undo", "snapshot": "undo", "use": "undo",
     "ui": "dashboard", "browser": "dashboard", "web": "dashboard",

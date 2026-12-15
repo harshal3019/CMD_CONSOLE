@@ -201,6 +201,8 @@ async function showAll() {
     const ms = data.machines;
     const offline = ms.filter(m => m.offline && m.last_seen).length;
     const outdated = ms.reduce((a, m) => a + (m.outdated || 0), 0);
+    const issues = ms.reduce((a, m) => a + (m.issues || 0), 0);
+    const withIssues = ms.filter(m => m.issues).length;
     const filter = h("input", { type: "search", placeholder: "Filter by name, user or IP" });
     const body = h("tbody");
     const fill = () => {
@@ -214,7 +216,9 @@ async function showAll() {
           h("td", { class: "num" }, pct(m.ram_percent), bar(m.ram_percent)),
           h("td", {}, (m.top || []).join(", ") || h("span", { class: "muted" }, "-")),
           h("td", { class: "num" }, m.installed || 0),
-          h("td", { class: "num" }, m.outdated ? h("span", { class: "badge b-warn" }, m.outdated) : "0"),
+          h("td", { class: "num" }, m.outdated ? h("span", { class: "badge b-warn" }, m.outdated) : "0",
+            m.issues ? h("div", {}, h("span", { class: "badge b-bad", title: "updates that would not run on this machine" }, m.issues + " issue" + (m.issues > 1 ? "s" : ""))) : null,
+            m.smartpm_update ? h("div", {}, h("span", { class: "badge b-info", title: "a newer smartpm is available" }, "smartpm " + m.smartpm_update)) : null),
           h("td", { class: "muted" }, m.last_seen ? ago(m.last_seen) : "no report yet",
             m.offline && m.last_seen ? h("div", {}, h("span", { class: "badge b-bad" }, "offline")) : null))));
       if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 9, class: "empty" },
@@ -225,7 +229,8 @@ async function showAll() {
     main.replaceChildren(
       h("div", { class: "stats" }, stat("Machines", ms.length, offline ? offline + " offline (no report for 3+ days)" : "all reporting"),
         stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
-        stat("Updates waiting", outdated, "across all machines")),
+        stat("Updates waiting", outdated, "across all machines"),
+        stat("Update issues", issues, issues ? withIssues + " machine" + (withIssues > 1 ? "s" : "") + ": updates that would not run there" : "none found")),
       h("div", { class: "panel" }, h("h2", {}, "All machines", h("small", {}, "click one for details")),
         h("div", { class: "toolbar" }, filter),
         h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Machine", "User", "IP address"].map(t => h("th", {}, t)),
@@ -288,6 +293,9 @@ function draw(m) {
   const outdated = r.outdated || {};
   const nInstalled = Object.values(installed).reduce((a, v) => a + v.length, 0);
   const nOutdated = Object.values(outdated).reduce((a, v) => a + v.length, 0);
+  const upd = r.updates || {};
+  const problems = {};
+  for (const p of upd.problems || []) problems[p.ref.toLowerCase()] = p;
 
   const head = h("div", { class: "panel" },
     h("h2", {}, m.hostname || "Machine", h("small", {}, "user " + m.username + " - last report " + ago(m.last_seen)),
@@ -310,7 +318,8 @@ function draw(m) {
     stat("Memory used", pct(s.ram_percent), s.ram_used_mb ? gb(s.ram_used_mb) + " of " + gb(s.ram_total_mb) : "", s.ram_percent),
     stat("Fullest disk", fullest ? fullest.percent + "%" : "-", fullest ? fullest.mount + " " + fullest.used_gb + " of " + fullest.total_gb + " GB" : "", fullest ? fullest.percent : undefined),
     stat("Packages installed", nInstalled, Object.keys(installed).length + " package managers"),
-    stat("Updates waiting", nOutdated, nOutdated ? "see Updates below" : "all up to date"));
+    stat("Updates waiting", nOutdated, nOutdated ? "see Updates below" : "all up to date"),
+    stat("Update issues", upd.issues || 0, upd.checked ? "checked " + String(upd.checked).replace("T", " ").slice(0, 16) + " UTC" : "not checked yet"));
 
   const samples = m.samples || [];
   const load = h("div", { class: "panel" }, h("h2", {}, "Load over time", h("small", {}, samples.length + " reports")),
@@ -350,9 +359,18 @@ function draw(m) {
 
   const upRows = [];
   for (const [e, list] of Object.entries(outdated)) for (const [n, cur, latest] of list) upRows.push([e, n, cur, latest]);
-  const ups = h("div", { class: "panel" }, h("h2", {}, "Updates", h("small", {}, upRows.length + " waiting")),
-    upRows.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Installed"), h("th", {}, "Newest"), h("th", {}, "Command"))),
-      h("tbody", {}, upRows.map(([e, n, c, l]) => h("tr", {}, h("td", {}, n), h("td", { class: "mono" }, c || "-"), h("td", { class: "mono" }, l || "-"), h("td", {}, h("code", {}, "smartpm upgrade " + e + ":" + n)))))))
+  upRows.sort((a, b) => (problems[(b[0] + ":" + b[1]).toLowerCase()] ? 1 : 0) - (problems[(a[0] + ":" + a[1]).toLowerCase()] ? 1 : 0));
+  const me = upd.smartpm || {};
+  const ups = h("div", { class: "panel" }, h("h2", {}, "Updates", h("small", {}, upRows.length + " waiting" + (upd.issues ? ", " + upd.issues + " would not run here" : ""))),
+    me.newer ? h("div", { class: "note" }, "smartpm " + me.latest + " is available (this machine has " + me.current + "). On it run ", h("code", {}, "smartpm self-update"), ".") : null,
+    upRows.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Installed"), h("th", {}, "Newest"), h("th", {}, "On this machine"), h("th", {}, "Command"))),
+      h("tbody", {}, upRows.map(([e, n, c, l]) => {
+        const p = problems[(e + ":" + n).toLowerCase()];
+        return h("tr", {}, h("td", {}, n), h("td", { class: "mono" }, c || "-"), h("td", { class: "mono" }, l || "-"),
+          h("td", {}, p ? h("span", {}, h("span", { class: "badge b-bad" }, "won't run"), " ", p.issue, p.fix ? h("div", { class: "muted" }, "Fix: " + p.fix) : null)
+            : (upd.checked && (e === "pypi" || e === "npm")) ? h("span", { class: "badge b-ok" }, "ok") : h("span", { class: "muted" }, "-")),
+          h("td", {}, p ? h("span", { class: "muted" }, "-") : h("code", {}, "smartpm upgrade " + e + ":" + n)));
+      }))))
       : h("div", { class: "empty" }, "Everything is up to date."));
 
   const hist = r.history || [];

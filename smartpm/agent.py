@@ -243,6 +243,9 @@ def collect(engine: Engine, sample: float = 1.0) -> dict[str, Any]:
     report["history"] = [{"when": h.ts, "op": h.op, "package": f"{h.ecosystem}:{h.name}",
                           "from": h.from_version, "to": h.to_version, "status": h.status}
                          for h in engine.history(15)]
+    from smartpm import updatecheck
+
+    report["updates"] = updatecheck.for_report()
     return report
 
 
@@ -270,11 +273,17 @@ def report_in_background() -> bool:
     """Start ``smartpm report --quiet`` detached, so an install does not wait for it."""
     if not load() or os.environ.get("SMARTPM_NO_REPORT"):
         return False
-    cmd = [sys.executable, "report", "--quiet"] if getattr(sys, "frozen", False) else \
-        [sys.executable, "-m", "smartpm", "report", "--quiet"]
+    return spawn(["report", "--quiet"])
+
+
+def spawn(args: list[str]) -> bool:
+    """Run ``smartpm <args>`` detached in the background (no window, output discarded)."""
+    cmd = [sys.executable, *args] if getattr(sys, "frozen", False) else [sys.executable, "-m", "smartpm", *args]
     kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if sys.platform == "win32":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED, NEW_GROUP, NO_WINDOW
+        # NEW_PROCESS_GROUP + NO_WINDOW: a hidden console of its own. Not DETACHED_PROCESS: without a
+        # console, the tools it runs (pip) are stopped with a Ctrl+C exit and the report comes back empty.
+        kwargs["creationflags"] = 0x00000200 | 0x08000000
     else:
         kwargs["start_new_session"] = True
     try:

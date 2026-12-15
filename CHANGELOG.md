@@ -2,6 +2,21 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Update notices: a daily background check (all package managers; readiness of the newest version
+  for Python and Node.js packages; a newer smartpm). Any command prints one line when updates are
+  waiting, at most every 6 hours (stderr; not in `--json`/`--silent`). `SMARTPM_NO_UPDATE_CHECK=1`
+  turns it off.
+- `smartpm updates [--refresh]`: the waiting updates, issues first, with fixes.
+- Central dashboard: per machine an "issues" badge (updates that would not run there) and a newer
+  smartpm badge; an "Update issues" total; the Updates list marks versions that won't run there.
+
+### Fixed
+- Background runs (the report after an install) ran pip without a console, so Windows stopped it
+  and the dashboard missed every outdated Python package. They now get a hidden console.
+
 ## 0.1.9 - 2026-12-15
 
 ### Added

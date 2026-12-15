@@ -383,6 +383,9 @@ def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
         "installed": sum(len(v) for v in installed.values()), "outdated": sum(len(v) for v in outdated.values()),
         "top": [p["package"] for p in (system.get("packages") or [])[:3]],
         "smartpm": (report.get("smartpm") or {}).get("version"),
+        "issues": int((report.get("updates") or {}).get("issues") or 0),
+        "smartpm_update": ((report.get("updates") or {}).get("smartpm") or {}).get("latest")
+        if ((report.get("updates") or {}).get("smartpm") or {}).get("newer") else None,
         "offline": row["last_seen"] is None or (now or time.time()) - row["last_seen"] > OFFLINE_DAYS * 86400,
     }
 

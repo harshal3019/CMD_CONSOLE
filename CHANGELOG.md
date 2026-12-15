@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.8 - 2026-12-15
 
 ### Added
 - Join the dashboard without a join command: `dashboard: {server, join_code}` in the smartpm policy,

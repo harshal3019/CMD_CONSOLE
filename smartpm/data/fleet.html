@@ -52,6 +52,8 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhe
 .b-ok { background: var(--ok-soft); color: var(--ok); } .b-warn { background: var(--warn-soft); color: var(--warn); }
 .b-bad { background: var(--bad-soft); color: var(--bad); } .b-mute { background: var(--chip); color: var(--muted); }
 .b-info { background: var(--accent-soft); color: var(--accent); }
+tr.done td { opacity: .55; }
+.scroll.tall { max-height: 520px; overflow: auto; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 input, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 0; }
 input[type=search] { flex: 1; min-width: 200px; }
@@ -136,6 +138,74 @@ function stat(label, value, sub, load) {
 
 let me = null;
 let timer = null;
+const kept = {};  // filter boxes keep their text across the minute refresh
+function keptInput(key, placeholder, onInput) {
+  const el = h("input", { type: "search", placeholder });
+  el.value = kept[key] || "";
+  el.addEventListener("input", () => { kept[key] = el.value; onInput(); });
+  return el;
+}
+const when = iso => String(iso || "").replace("T", " ").slice(0, 16) + (iso ? " UTC" : "");
+const KIND = { crash: ["b-bad", "smartpm crashed"], error: ["b-bad", "error"], failed: ["b-bad", "failed"],
+  blocked: ["b-warn", "blocked"], usage: ["b-mute", "wrong command"], cancelled: ["b-mute", "cancelled"] };
+function kindBadge(k) { const [c, t] = KIND[k] || ["b-mute", k || "?"]; return h("span", { class: "badge " + c }, t); }
+
+function problemTable(list, withMachine, onChange) {
+  if (!list.length) return h("div", { class: "empty" }, "No open problems. Errors users hit in smartpm show up here.");
+  const head = ["When", ...(withMachine ? ["Machine", "User"] : []), "Result", "Command", "Error and fix", ""];
+  return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, head.map(t => h("th", {}, t)))),
+    h("tbody", {}, list.map(p => h("tr", { class: p.resolved ? "done" : "" },
+      h("td", { class: "muted" }, when(p.when)),
+      ...(withMachine ? [h("td", {}, h("a", { href: "#", onclick: ev => { ev.preventDefault(); go("/machine/" + encodeURIComponent(p.ip || "") + "?id=" + p.machine_id); } }, p.hostname || "?"),
+        h("div", { class: "muted mono" }, p.ip || "")), h("td", {}, p.username)] : []),
+      h("td", {}, kindBadge(p.kind), p.version ? h("div", { class: "muted" }, "smartpm " + p.version) : null),
+      h("td", {}, h("code", {}, p.command)),
+      h("td", {}, h("div", {}, p.error || "-"), p.hint ? h("div", { class: "muted" }, "Fix: ", h("code", {}, p.hint)) : null,
+        p.where ? h("div", { class: "muted mono" }, "at " + p.where) : null),
+      h("td", {}, p.resolved ? h("div", { class: "muted" }, "resolved by " + p.resolved.by, me.role === "admin" ? h("div", {}, h("button", { onclick: () => resolve(p, true, onChange) }, "Reopen")) : null)
+        : me.role === "admin" ? h("button", { onclick: () => resolve(p, false, onChange) }, "Mark resolved") : null))))));
+}
+async function resolve(p, undo, onChange) {
+  try { await api("/api/problems/resolve", { machine_id: p.machine_id, when: p.when, undo }); } catch (e) { alert(e.message); return; }
+  onChange();
+}
+
+function packagesPanel(data) {
+  const tabs = ["Installed", "Using CPU and memory"];
+  kept.pkgTab = kept.pkgTab || tabs[0];
+  const box = h("div");
+  const body = h("div");
+  const filter = keptInput("pkg", "Filter packages, machines or users", () => fill());
+  const fill = () => {
+    const q = (kept.pkg || "").toLowerCase();
+    const match = (...xs) => !q || xs.join(" ").toLowerCase().includes(q);
+    if (kept.pkgTab === tabs[0]) {
+      const rows = data.installed.filter(p => match(p.ref, ...p.machines.map(m => m.hostname + " " + m.username)));
+      body.replaceChildren(rows.length ? h("div", { class: "scroll tall" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"),
+        h("th", { class: "num" }, "Machines"), h("th", {}, "Versions"), h("th", {}, "Where"))),
+        h("tbody", {}, rows.slice(0, 500).map(p => h("tr", {}, h("td", {}, h("b", {}, p.name), h("div", { class: "muted" }, p.ecosystem)),
+          h("td", { class: "num" }, p.count, p.outdated ? h("div", {}, h("span", { class: "badge b-warn" }, p.outdated + " outdated")) : null),
+          h("td", { class: "mono" }, Object.entries(p.versions).map(([v, n]) => v + (n > 1 ? " (" + n + ")" : "")).join(", ")),
+          h("td", { class: "muted" }, p.machines.map(m => (m.hostname || "?") + " / " + m.username + " " + (m.version || "") + (m.latest ? " -> " + m.latest : "")).join("; ")))))))
+        : h("div", { class: "empty" }, data.machines ? "No package matches." : "No machine has reported yet."));
+      if (rows.length > 500) body.append(h("div", { class: "note" }, "Showing 500 of " + rows.length + ". Filter to narrow down."));
+    } else {
+      const rows = data.using.filter(g => match(g.package, ...g.machines.map(m => m.hostname + " " + m.username)));
+      body.replaceChildren(rows.length ? h("div", { class: "scroll tall" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package / program"),
+        h("th", { class: "num" }, "Machines"), h("th", { class: "num" }, "CPU (sum)"), h("th", { class: "num" }, "Memory (sum)"), h("th", {}, "Per machine"))),
+        h("tbody", {}, rows.slice(0, 300).map(g => h("tr", {}, h("td", {}, h("b", {}, g.package), h("div", { class: "muted" }, g.source === "process" ? "program only" : g.source)),
+          h("td", { class: "num" }, g.machines.length), h("td", { class: "num" }, pct(g.cpu)),
+          h("td", { class: "num" }, g.ram_mb >= 1024 ? gb(g.ram_mb) : g.ram_mb + " MB"),
+          h("td", { class: "muted" }, g.machines.map(m => (m.hostname || "?") + ": " + pct(m.cpu) + ", " + (m.ram_mb >= 1024 ? gb(m.ram_mb) : m.ram_mb + " MB")).join("; ")))))))
+        : h("div", { class: "empty" }, "No usage reported yet."));
+    }
+  };
+  const tabBar = h("div", { class: "toolbar" }, tabs.map(t => h("button", { class: t === kept.pkgTab ? "primary" : "", onclick: () => { kept.pkgTab = t; box.replaceWith(packagesPanel(data)); } }, t)), filter);
+  fill();
+  box.append(h("div", { class: "panel" }, h("h2", {}, me.role === "admin" ? "All packages on all machines" : "Your packages",
+    h("small", {}, data.installed.length + " different packages installed; CPU and memory as of each machine's last report")), tabBar, body));
+  return box;
+}
 
 function showLogin(message) {
   clearInterval(timer);
@@ -196,9 +266,11 @@ async function route() {
 async function showAll() {
   document.title = "smartpm machines";
   const render = async () => {
-    let data;
-    try { data = await api("/api/machines"); } catch (e) { return; }
+    let data, probs, pkgs;
+    try { [data, probs, pkgs] = await Promise.all([api("/api/machines"), api("/api/problems"), api("/api/packages")]); } catch (e) { return; }
     const ms = data.machines;
+    const openProblems = probs.problems;
+    const probMachines = new Set(openProblems.map(p => p.machine_id)).size;
     const offline = ms.filter(m => m.offline && m.last_seen).length;
     const outdated = ms.reduce((a, m) => a + (m.outdated || 0), 0);
     const issues = ms.reduce((a, m) => a + (m.issues || 0), 0);
@@ -222,7 +294,8 @@ async function showAll() {
             m.issues ? h("div", {}, h("span", { class: "badge b-bad", title: "updates that would not run on this machine" }, m.issues + " issue" + (m.issues > 1 ? "s" : ""))) : null,
             m.vulnerable ? h("div", {}, h("span", { class: "badge " + (m.vulnerable_worst === "critical" || m.vulnerable_worst === "high" ? "b-bad" : "b-warn"),
               title: "installed packages with known vulnerabilities (worst: " + m.vulnerable_worst + ")" }, m.vulnerable + " vulnerable")) : null,
-            m.smartpm_update ? h("div", {}, h("span", { class: "badge b-info", title: "a newer smartpm is available" }, "smartpm " + m.smartpm_update)) : null),
+            m.smartpm_update ? h("div", {}, h("span", { class: "badge b-info", title: "a newer smartpm is available" }, "smartpm " + m.smartpm_update)) : null,
+            m.problems ? h("div", {}, h("span", { class: "badge b-bad", title: "errors the user hit in smartpm (open)" }, m.problems + " problem" + (m.problems > 1 ? "s" : ""))) : null),
           h("td", { class: "muted" }, m.last_seen ? ago(m.last_seen) : "no report yet",
             m.offline && m.last_seen ? h("div", {}, h("span", { class: "badge b-bad" }, "offline")) : null))));
       if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 9, class: "empty" },
@@ -235,12 +308,16 @@ async function showAll() {
         stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
         stat("Updates waiting", outdated, "across all machines"),
         stat("Update issues", issues, issues ? withIssues + " machine" + (withIssues > 1 ? "s" : "") + ": updates that would not run there" : "none found"),
-        stat("Vulnerable packages", vulnerable, vulnerable ? "on " + vulnMachines + " machine" + (vulnMachines > 1 ? "s" : "") + " (known advisories)" : "none known")),
+        stat("Vulnerable packages", vulnerable, vulnerable ? "on " + vulnMachines + " machine" + (vulnMachines > 1 ? "s" : "") + " (known advisories)" : "none known"),
+        stat("Open problems", openProblems.length, openProblems.length ? "on " + probMachines + " machine" + (probMachines > 1 ? "s" : "") + ": errors users hit" : "none in the last 14 days")),
+      h("div", { class: "panel" }, h("h2", {}, "Problems users hit", h("small", {}, "failed, blocked or crashed smartpm commands, newest first")),
+        problemTable(openProblems, true, render)),
       h("div", { class: "panel" }, h("h2", {}, "All machines", h("small", {}, "click one for details")),
         h("div", { class: "toolbar" }, filter),
         h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Machine", "User", "IP address"].map(t => h("th", {}, t)),
           h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "RAM"), h("th", {}, "Busiest packages"),
-          h("th", { class: "num" }, "Installed"), h("th", { class: "num" }, "Updates"), h("th", {}, "Last report"))), body))));
+          h("th", { class: "num" }, "Installed"), h("th", { class: "num" }, "Updates"), h("th", {}, "Last report"))), body))),
+      packagesPanel(pkgs));
   };
   await render();
   timer = setInterval(render, 60000);
@@ -393,8 +470,31 @@ function draw(m) {
   const changes = h("div", { class: "panel" }, h("h2", {}, "Recent changes by smartpm"),
     hist.length ? h("table", {}, h("tbody", {}, hist.map(x => h("tr", {}, h("td", { class: "muted" }, String(x.when || "").replace("T", " ").slice(0, 16)),
       h("td", {}, x.op), h("td", {}, x.package), h("td", { class: "mono" }, [x.from, x.to].filter(Boolean).join(" -> ")),
-      h("td", {}, h("span", { class: "badge " + (x.status === "ok" ? "b-ok" : "b-bad") }, x.status))))))
+      h("td", {}, h("span", { class: "badge " + (x.status === "ok" ? "b-ok" : "b-bad") }, x.status), x.detail ? h("div", { class: "muted" }, x.detail) : null)))))
       : h("div", { class: "empty" }, "No changes yet."));
+
+  const plist = (m.problem_list || []).map(p => ({ ...p, machine_id: m.id, ip: m.ip, hostname: m.hostname, username: m.username }));
+  const openP = plist.filter(p => !p.resolved);
+  const problemsPanel = h("div", { class: "panel" }, h("h2", {}, "Problems on this machine",
+      h("small", {}, openP.length ? openP.length + " open" : "none open")),
+    problemTable(plist, false, () => { clearInterval(timer); showMachine(m.ip, m.id); }));
+
+  const acts = (r.activity || {}).recent || [];
+  const actFilter = keptInput("act", "Filter commands", () => fillAct());
+  const actBody = h("tbody");
+  const fillAct = () => {
+    const q = (kept.act || "").toLowerCase();
+    actBody.replaceChildren(...acts.filter(a => !q || [a.args, a.kind, a.error].join(" ").toLowerCase().includes(q)).map(a => h("tr", {},
+      h("td", { class: "muted" }, when(a.when)),
+      h("td", {}, a.kind === "ok" ? h("span", { class: "badge b-ok" }, "ok") : kindBadge(a.kind)),
+      h("td", {}, h("code", {}, "smartpm " + (a.args || ""))),
+      h("td", { class: "num muted" }, a.seconds == null ? "-" : a.seconds + " s"),
+      h("td", {}, a.error ? h("div", {}, a.error) : h("span", { class: "muted" }, "-"), a.hint ? h("div", { class: "muted" }, "Fix: ", h("code", {}, a.hint)) : null))));
+  };
+  fillAct();
+  const activityPanel = h("div", { class: "panel" }, h("h2", {}, "smartpm commands run here", h("small", {}, acts.length + " most recent, newest first")),
+    acts.length ? [h("div", { class: "toolbar" }, actFilter), h("div", { class: "scroll tall" }, h("table", {}, h("thead", {}, h("tr", {}, ["When", "Result", "Command", "Took", "Error and fix"].map(t => h("th", {}, t)))), actBody))]
+      : h("div", { class: "empty" }, "No commands reported yet (machines on smartpm 0.1.15 or newer send them)."));
 
   const mgrs = h("div", { class: "panel" }, h("h2", {}, "Package managers"),
     h("div", { class: "grid" }, (r.managers || []).map(g => h("div", { class: "mgr" }, h("b", {}, g.display || g.ecosystem), " ",
@@ -402,7 +502,7 @@ function draw(m) {
       g.version ? h("div", { class: "muted" }, g.version) : null))),
     Object.keys(r.errors || {}).length ? h("div", { class: "note" }, "Could not read: " + Object.entries(r.errors).map(([k, v]) => k + " (" + v + ")").join("; ")) : null);
 
-  main.replaceChildren(head, stats, load, usage, vulnPanel, h("div", { class: "cols" }, inst, ups), changes, mgrs);
+  main.replaceChildren(head, stats, problemsPanel, load, usage, vulnPanel, h("div", { class: "cols" }, inst, ups), activityPanel, changes, mgrs);
 }
 
 document.getElementById("logout").addEventListener("click", async () => {

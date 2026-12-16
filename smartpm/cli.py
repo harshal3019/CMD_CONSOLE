@@ -6,6 +6,7 @@ import dataclasses
 import functools
 import json
 import sys
+import time
 from typing import Any, Callable, Optional
 
 import typer
@@ -112,9 +113,11 @@ def handle_errors(func: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
+        STATE["ran"] = True
         try:
             return func(*args, **kwargs)
         except SmartpmError as exc:
+            STATE["error"] = (exc.message, exc.hint, "blocked" if exc.exit_code == EXIT_BLOCKED else "error")
             if STATE["json"]:
                 emit_json({"ok": False, "error": exc.message, "hint": exc.hint, "exit_code": exc.exit_code})
             else:
@@ -263,6 +266,8 @@ def outcomes_exit(outcomes: list[ActionOutcome]) -> int:
     failed = [o for o in outcomes if not o.ok]
     if not failed:
         return 0
+    STATE["failures"] = [(o.message if f"{o.ecosystem}:{o.name}" in (o.message or "") else
+                          f"{o.ecosystem}:{o.name}: {o.message}".strip(), o.hint) for o in failed]
     if len(failed) < len(outcomes):
         return EXIT_PARTIAL
     return EXIT_BLOCKED if all(o.blocked for o in failed) else EXIT_FAILED
@@ -654,7 +659,7 @@ def bootstrap_missing(engine: Engine, refs: list, dry_run: bool, force: bool, ou
                 outcome = engine.install(parse_ref(r), force=force)
             except SmartpmError as exc:
                 outcome = ActionOutcome(r.split(":", 1)[0], r.split(":", 1)[1], "install", False, message=exc.message,
-                                        blocked=exc.exit_code == EXIT_BLOCKED)
+                                        hint=exc.hint, blocked=exc.exit_code == EXIT_BLOCKED)
             outcomes.append(outcome)
             if not STATE["json"]:
                 print_outcome(outcome)
@@ -758,7 +763,7 @@ def install(
                 if exc.hint:
                     err_console.print(f"[cyan]Fix:[/cyan] {exc.hint}")
             outcomes.append(ActionOutcome(backend.name, name, "install", False, message=exc.message, safety=report,
-                                          blocked=exc.exit_code == EXIT_BLOCKED))
+                                          hint=exc.hint, blocked=exc.exit_code == EXIT_BLOCKED))
             continue
         outcome.notes = [n for n in plan.notes if n not in outcome.notes] + outcome.notes
         outcomes.append(outcome)
@@ -784,7 +789,8 @@ def uninstall(refs: list[str], project: bool = PROJECT_OPT) -> None:
             outcomes.append(engine.uninstall(ref_of(raw, project)))
         except SmartpmError as exc:
             ref = parse_ref(raw)
-            outcomes.append(ActionOutcome(ref.ecosystem or "?", ref.name, "uninstall", False, message=exc.message))
+            outcomes.append(ActionOutcome(ref.ecosystem or "?", ref.name, "uninstall", False, message=exc.message,
+                                          hint=exc.hint))
         if not STATE["json"]:
             print_outcome(outcomes[-1])
     board = dashboard_after(outcomes)
@@ -1072,6 +1078,47 @@ def history(limit: int = typer.Option(30, help="Number of entries.")) -> None:
     for e in entries:
         table.add_row(str(e.id), short_ts(e.ts), e.op, f"{e.ecosystem}:{e.name}", e.from_version or "-", e.to_version or "-", e.status)
     console.print(table)
+
+
+@app.command()
+@handle_errors
+def activity(
+    limit: int = typer.Option(30, help="Number of commands."),
+    problems: bool = typer.Option(False, "--problems", help="Only commands that failed, were blocked or crashed."),
+) -> None:
+    """Show the smartpm commands run on this machine and the errors they hit (newest first)."""
+    from smartpm import activity as act
+
+    entries = act.recent(act.KEEP)
+    if problems:
+        entries = act.problems(entries)
+    entries = entries[:limit]
+    if STATE["json"]:
+        emit_json({"activity": entries, "log": str(act.log_path())})
+        return
+    if not entries:
+        console.print("No problems recorded." if problems else "No commands recorded yet.")
+        return
+    table = make_table("When (UTC)", "Result", "Command", "Error / fix")
+    style = {"ok": "green", "blocked": "yellow", "usage": "yellow", "cancelled": "dim"}
+    for e in entries:
+        kind = e.get("kind") or "?"
+        detail = "\n".join(x for x in (e.get("error"), ("Fix: " + e["hint"]) if e.get("hint") else None,
+                                         ("At: " + e["where"]) if e.get("where") else None) if x)
+        table.add_row(short_ts(e.get("when") or ""), f"[{style.get(kind, 'red')}]{kind}[/]",
+                      escape("smartpm " + (e.get("args") or "")), escape(detail or "-"))
+    console.print(table)
+    if any(e.get("kind") not in ("ok", None) for e in entries) and agent_joined():
+        console.print("Problems are also shown to your admin on the dashboard.", style="dim")
+
+
+def agent_joined() -> bool:
+    from smartpm import agent
+
+    try:
+        return agent.load() is not None
+    except Exception:
+        return False
 
 
 @app.command()
@@ -2387,6 +2434,50 @@ def safe_streams() -> None:
 
 
 def main() -> None:
-    """Console-script entry point."""
+    """Console-script entry point; every command is also written to the local activity log."""
     safe_streams()
-    app()
+    argv = sys.argv[1:]
+    started = time.monotonic()
+    try:
+        app()
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        log_activity(argv, code, time.monotonic() - started)
+        raise
+    except KeyboardInterrupt:
+        log_activity(argv, 130, time.monotonic() - started, kind="cancelled", error="Stopped with Ctrl+C.")
+        raise
+    except Exception as exc:  # a smartpm bug: record it for the admin, then show the traceback as usual
+        from smartpm import activity
+
+        log_activity(argv, 1, time.monotonic() - started, kind="crash",
+                     error=f"{type(exc).__name__}: {exc}", where=activity.crash_where(exc),
+                     hint="This is a smartpm bug. Update smartpm (python -m pip install --upgrade smartpm); "
+                          "if it stays, report this error.")
+        raise
+    log_activity(argv, 0, time.monotonic() - started)
+
+
+def log_activity(argv: list[str], code: int, seconds: float, kind: str | None = None, error: str | None = None,
+                 where: str | None = None, hint: str | None = None) -> None:
+    """Write the finished command to the activity log; send failures to the dashboard soon."""
+    try:
+        from smartpm import activity
+
+        if error is None and STATE.get("error"):
+            error, hint, kind = STATE["error"]
+        elif error is None and STATE.get("failures"):
+            fails = STATE["failures"]
+            error = "; ".join(m for m, _ in fails)
+            hint = hint or next((h for _, h in fails if h), None)
+        if code == 2 and kind is None and error is None and not STATE.get("ran"):
+            kind, error = "usage", "The command line was not understood (unknown command or option)."
+            hint = "smartpm help commands"
+        if code and kind is None and error is None and "--help" not in argv:
+            error = f"Ended with exit code {code}."
+        entry = activity.record(argv, code, error=error, hint=hint, kind=kind, where=where, seconds=seconds,
+                                version=__version__)
+        if entry and entry["kind"] not in ("ok", "usage", "cancelled"):
+            activity.report_soon()
+    except Exception:  # the log must never change how a command ends
+        pass

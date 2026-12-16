@@ -2,6 +2,21 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Activity log: every smartpm command is recorded on the machine (what ran, ok / failed / blocked /
+  crash / wrong command, the error and fix shown, the file and line of a crash, how long it took).
+  `smartpm activity [--problems]` shows it. Secret option values, URL credentials and API tokens
+  are masked. `SMARTPM_NO_ACTIVITY=1` turns it off.
+- Central dashboard: reports carry the recent commands; a failed command sends a report right away
+  (at most every 45 seconds). The admin sees **Problems users hit** across machines (14 days) and
+  marks them resolved (`POST /api/problems/resolve`, `GET /api/problems`); machines show a
+  problems badge; each machine's page lists its problems and recent commands, and failed changes
+  show their detail.
+- **All packages on all machines** (`GET /api/packages`): every installed package with versions,
+  outdated count and machines, and CPU and memory use summed across machines. Users see their own.
+
 ## 0.1.14 - 2026-12-15
 
 ### Added

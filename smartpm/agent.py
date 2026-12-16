@@ -214,7 +214,7 @@ def new_password() -> dict[str, Any]:
 
 def collect(engine: Engine, sample: float = 1.0) -> dict[str, Any]:
     """Everything the dashboard shows about this machine."""
-    from smartpm import status, usage
+    from smartpm import activity, status, usage
 
     report: dict[str, Any] = {"system": usage.snapshot(sample), "installed": {}, "outdated": {}, "errors": {}}
     env = status.environment()
@@ -241,11 +241,13 @@ def collect(engine: Engine, sample: float = 1.0) -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=max(1, min(6, len(by_tool)))) as pool:
         list(pool.map(lambda bs: [one(b) for b in bs], by_tool.values()))
     report["history"] = [{"when": h.ts, "op": h.op, "package": f"{h.ecosystem}:{h.name}",
-                          "from": h.from_version, "to": h.to_version, "status": h.status}
-                         for h in engine.history(15)]
+                          "from": h.from_version, "to": h.to_version, "status": h.status,
+                          "detail": activity.scrub(str(h.detail))[:300] if h.status != "ok" and h.detail else None}
+                         for h in engine.history(30)]
     from smartpm import updatecheck
 
     report["updates"] = updatecheck.for_report()
+    report["activity"] = activity.for_report()
     return report
 
 

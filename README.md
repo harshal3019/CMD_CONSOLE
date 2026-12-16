@@ -521,6 +521,18 @@ background and prints `Your dashboard: <link> (sign in as <user>)` (in `--json`:
 Admin: `smartpm server join-code [--new]`, `smartpm server users`, `smartpm server reset-password <user>`,
 `smartpm server remove <machine>`.
 
+**Problems users hit and packages everywhere.** smartpm writes every command to a local log
+(`smartpm activity`, `--problems` for the failed ones): what ran, how it ended (ok, failed,
+blocked, crash with the file and line, wrong command), the error and the fix it showed. Joined
+machines send the recent part with each report, and right after a failed command (at most one
+report every 45 seconds). The admin's page lists **Problems users hit** across all machines (last 14 days) with
+the user, the command, the error and the fix, and a **Mark resolved** button; each machine's page
+shows its problems and its recent commands. **All packages on all machines** lists every installed
+package with its versions, outdated count and machines, and which packages use the most CPU and
+memory across machines. Users see the same for their own machine only. Option values that are
+secrets (`--code`, `--password`, `--token`, ...), credentials in URLs and API tokens are masked
+before they are written. `SMARTPM_NO_ACTIVITY=1` turns the log off.
+
 **Joining without a join command.** Put the server in the smartpm policy (any policy source works:
 `SMARTPM_POLICY` file or https URL, or the machine-wide `policy.yaml`), or set the environment
 variable `SMARTPM_SERVER` (and `SMARTPM_JOIN_CODE` when the server requires codes), e.g. by Group Policy:

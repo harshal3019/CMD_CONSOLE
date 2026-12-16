@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,6 +60,7 @@ SAMPLES_KEPT = 288  # load history per machine (one per report)
 FAIL_WINDOW = 300
 FAIL_LIMIT = 10
 OFFLINE_DAYS = 3  # a machine without a report for this long is shown as offline
+PROBLEM_DAYS = 14  # problems older than this are no longer listed
 COOKIE = "smartpm_session"
 ADMIN = "admin"
 _PW_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -137,6 +139,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
                     expires INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS resolved (machine_id TEXT NOT NULL, happened TEXT NOT NULL,
+                    by_user TEXT NOT NULL, at INTEGER NOT NULL, note TEXT, PRIMARY KEY (machine_id, happened));
             """)
             cols = {r["name"] for r in self.db.execute("PRAGMA table_info(machines)")}
             if "license_key" not in cols:  # servers created before licenses
@@ -290,7 +294,8 @@ class Store:
         sql = "SELECT * FROM machines" + (" WHERE username = ?" if username else "") + " ORDER BY hostname"
         with self.lock:
             rows = self.db.execute(sql, (username,) if username else ()).fetchall()
-        return [summary(r, self.clock()) for r in rows]
+        done = self._resolved()
+        return [summary(r, self.clock(), {h for (mid, h) in done if mid == r["id"]}) for r in rows]
 
     def machine(self, machine_id: str) -> dict[str, Any] | None:
         with self.lock:
@@ -299,8 +304,13 @@ class Store:
                                       (machine_id,)).fetchall()
         if not row:
             return None
-        out = summary(row, self.clock())
+        done = self._resolved()
+        out = summary(row, self.clock(), {h for (mid, h) in done if mid == machine_id})
         out["report"] = json.loads(row["report"]) if row["report"] else None
+        since = datetime.fromtimestamp(self.now() - PROBLEM_DAYS * 86400, timezone.utc).isoformat()
+        out["problem_list"] = [{**e, "resolved": done.get((machine_id, e["when"]))}
+                               for e in sorted(machine_problems(out["report"] or {}), key=lambda e: e["when"], reverse=True)
+                               if e["when"] >= since]
         out["samples"] = [dict(s) for s in samples]
         return out
 
@@ -321,6 +331,77 @@ class Store:
         return [m for m in self.machines() if k in (m["id"], (m["hostname"] or "").lower(), m["username"],
                                                      m["ip"] or "", *(m["ips"] or []))]
 
+    # -- problems and packages across machines ----------------------------------------------
+
+    def _resolved(self) -> dict[tuple[str, str], dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM resolved").fetchall()
+        return {(r["machine_id"], r["happened"]): {"by": r["by_user"], "at": r["at"], "note": r["note"]} for r in rows}
+
+    def problems(self, username: str | None = None, days: int = PROBLEM_DAYS,
+                 include_resolved: bool = False) -> list[dict[str, Any]]:
+        """Errors users hit (failed, blocked or crashed smartpm commands and failed changes), newest first."""
+        sql = "SELECT * FROM machines" + (" WHERE username = ?" if username else "")
+        with self.lock:
+            rows = self.db.execute(sql, (username,) if username else ()).fetchall()
+        done = self._resolved()
+        since = datetime.fromtimestamp(self.now() - days * 86400, timezone.utc).isoformat()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            report = json.loads(r["report"]) if r["report"] else {}
+            for e in machine_problems(report):
+                if (e.get("when") or "") < since:
+                    continue
+                fixed = done.get((r["id"], e["when"]))
+                if fixed and not include_resolved:
+                    continue
+                out.append({**e, "machine_id": r["id"], "hostname": r["hostname"], "username": r["username"],
+                            "ip": r["seen_ip"], "resolved": fixed})
+        return sorted(out, key=lambda e: e.get("when") or "", reverse=True)
+
+    def resolve(self, machine_id: str, happened: str, by_user: str, note: str = "", undo: bool = False) -> None:
+        with self.lock, self.db:
+            if undo:
+                self.db.execute("DELETE FROM resolved WHERE machine_id = ? AND happened = ?", (machine_id, happened))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO resolved VALUES (?, ?, ?, ?, ?)",
+                                (machine_id, happened, by_user, self.now(), (note or "")[:300]))
+
+    def packages(self, username: str | None = None) -> dict[str, Any]:
+        """Installed packages and resource use across machines (``username``: only that user's)."""
+        sql = "SELECT * FROM machines" + (" WHERE username = ?" if username else "") + " ORDER BY hostname"
+        with self.lock:
+            rows = self.db.execute(sql, (username,) if username else ()).fetchall()
+        installed: dict[str, dict[str, Any]] = {}
+        using: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            report = json.loads(r["report"]) if r["report"] else {}
+            who = {"id": r["id"], "hostname": r["hostname"], "username": r["username"], "ip": r["seen_ip"]}
+            outdated = {(eco, str(o[0]).lower()): o[2] for eco, items in (report.get("outdated") or {}).items()
+                        for o in items if len(o) >= 3}
+            for eco, items in (report.get("installed") or {}).items():
+                for item in items:
+                    name, version = (list(item) + [None, None])[:2]
+                    key = f"{eco}:{str(name).lower()}"
+                    p = installed.setdefault(key, {"ref": f"{eco}:{name}", "ecosystem": eco, "name": name,
+                                                   "machines": [], "versions": {}, "outdated": 0})
+                    latest = outdated.get((eco, str(name).lower()))
+                    p["machines"].append({**who, "version": version, "latest": latest})
+                    p["versions"][str(version)] = p["versions"].get(str(version), 0) + 1
+                    p["outdated"] += 1 if latest else 0
+            for u in (report.get("system") or {}).get("packages") or []:
+                label = u.get("package") or "?"
+                g = using.setdefault(label.lower(), {"package": label, "source": u.get("source"), "cpu": 0.0,
+                                                     "ram_mb": 0.0, "processes": 0, "machines": []})
+                g["cpu"] = round(g["cpu"] + float(u.get("cpu") or 0), 1)
+                g["ram_mb"] = round(g["ram_mb"] + float(u.get("ram_mb") or 0), 1)
+                g["processes"] += int(u.get("processes") or 0)
+                g["machines"].append({**who, "cpu": u.get("cpu"), "ram_mb": u.get("ram_mb")})
+        for p in installed.values():
+            p["count"] = len(p["machines"])
+        return {"installed": sorted(installed.values(), key=lambda p: (-p["count"], p["ref"].lower())),
+                "using": sorted(using.values(), key=lambda g: (-g["ram_mb"], -g["cpu"])), "machines": len(rows)}
+
     def remove_machine(self, machine_id: str) -> bool:
         """Forget a machine: its reports, load history, its user and that user's sessions."""
         with self.lock, self.db:
@@ -329,6 +410,7 @@ class Store:
                 return False
             self.db.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
             self.db.execute("DELETE FROM samples WHERE machine_id = ?", (machine_id,))
+            self.db.execute("DELETE FROM resolved WHERE machine_id = ?", (machine_id,))
             others = self.db.execute("SELECT 1 FROM machines WHERE username = ?", (row["username"],)).fetchone()
             if not others:
                 self.db.execute("DELETE FROM users WHERE username = ? AND role = 'user'", (row["username"],))
@@ -370,7 +452,28 @@ class Store:
             self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
 
-def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
+def machine_problems(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Problems in one machine's report: failed smartpm commands and failed changes."""
+    out = []
+    for e in ((report.get("activity") or {}).get("recent") or []):
+        if e.get("kind") in ("ok", None) or not e.get("when"):
+            continue
+        out.append({"when": e["when"], "kind": e["kind"], "command": "smartpm " + (e.get("args") or ""),
+                    "error": e.get("error"), "hint": e.get("hint"), "where": e.get("where"),
+                    "version": e.get("version")})
+    logged = {(o["when"][:16]) for o in out}
+    for h in report.get("history") or []:
+        if h.get("status") in ("ok", None) or not h.get("when"):
+            continue
+        if h["when"][:16] in logged:  # the failed command already says it
+            continue
+        out.append({"when": h["when"], "kind": "failed", "command": f"{h.get('op')} {h.get('package')}",
+                    "error": h.get("detail") or f"{h.get('op')} of {h.get('package')} {h.get('status')}",
+                    "hint": None, "where": None, "version": None})
+    return out
+
+
+def summary(row: sqlite3.Row, now: float | None = None, resolved: set[str] | None = None) -> dict[str, Any]:
     report = json.loads(row["report"]) if row["report"] else {}
     system = report.get("system") or {}
     installed = report.get("installed") or {}
@@ -390,7 +493,13 @@ def summary(row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
         "smartpm_update": ((report.get("updates") or {}).get("smartpm") or {}).get("latest")
         if ((report.get("updates") or {}).get("smartpm") or {}).get("newer") else None,
         "offline": row["last_seen"] is None or (now or time.time()) - row["last_seen"] > OFFLINE_DAYS * 86400,
+        "problems": _open_problems(report, now, resolved),
     }
+
+
+def _open_problems(report: dict[str, Any], now: float | None, resolved: set[str] | None) -> int:
+    since = datetime.fromtimestamp((now or time.time()) - PROBLEM_DAYS * 86400, timezone.utc).isoformat()
+    return sum(1 for e in machine_problems(report) if e["when"] >= since and e["when"] not in (resolved or set()))
 
 
 @dataclass
@@ -496,6 +605,25 @@ class FleetApi:
             mid = p.rsplit("/", 1)[1]
             self._machine_access(req, mid)
             return Reply(200, {"ok": True, "machine": self.store.machine(mid)})
+        if (m, p) == ("GET", "/api/problems"):
+            username, role = self._user(req)
+            q = req.query
+            days = int((q.get("days") or [str(PROBLEM_DAYS)])[0] or PROBLEM_DAYS)
+            return Reply(200, {"ok": True, "problems": self.store.problems(
+                None if role == "admin" else username, max(1, min(days, 90)), (q.get("all") or ["0"])[0] == "1")})
+        if (m, p) == ("POST", "/api/problems/resolve"):
+            username, role = self._user(req)
+            if role != "admin":
+                raise FleetError(403, "Only the admin can mark problems as resolved.")
+            body = req.body or {}
+            mid, happened = str(body.get("machine_id") or ""), str(body.get("when") or "")
+            if not mid or not happened or self.store.owner_of(mid) is None:
+                raise FleetError(400, "Send {\"machine_id\": ..., \"when\": ...} of a problem.")
+            self.store.resolve(mid, happened, username, str(body.get("note") or ""), bool(body.get("undo")))
+            return Reply(200, {"ok": True})
+        if (m, p) == ("GET", "/api/packages"):
+            username, role = self._user(req)
+            return Reply(200, {"ok": True, **self.store.packages(None if role == "admin" else username)})
         if (m, p) == ("GET", "/api/lookup"):
             username, role = self._user(req)
             ip = (req.query.get("ip") or [""])[0]

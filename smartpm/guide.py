@@ -420,6 +420,15 @@ prints your link. Other commands:
     smartpm link --new-password   # forgot the password
     smartpm report                # send a fresh report now (--every 15 keeps sending)
     smartpm usage                 # the same load figures, here in the terminal
+    smartpm activity --problems   # the errors you hit (the admin sees them too)
+
+**Problems and help:** every smartpm command is written to a log on the machine (what ran, how
+it ended, the error and the fix shown). Joined machines send the recent part with each report,
+and right away after a failed command, so the admin sees under **Problems users hit** which
+person hit which error, and marks it resolved once fixed. Secrets in commands (join codes,
+passwords, tokens) are masked before anything is written. The admin also sees **All packages on
+all machines**: every installed package with its versions and machines, and the CPU and memory
+each one uses.
 
 **No join command at all:** put the address in the smartpm policy (`dashboard:` with `server`,
 and `join_code` only if the server requires one), or set `SMARTPM_SERVER` (and
@@ -487,6 +496,7 @@ for input: it refuses the change.
 | `BLOCKED: open Terminal (Admin)` | Right-click Start, "Terminal (Admin)", run it there |
 | `Nothing found` | `smartpm find` with another word, or `smartpm recommend "what it does"` |
 | A wrong result or a crash | Run the command again with `--json` and report it with the output |
+| You need to see an earlier error again | `smartpm activity --problems` (joined machines: your admin sees it too) |
 
 `smartpm doctor` is always a good first step. The full manual: docs/MANUAL.md on GitHub.
 """),
@@ -519,6 +529,7 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ]),
     ("Undo and history", [
         ("history", "Every change smartpm made"),
+        ("activity", "Every smartpm command run here, and the errors it hit (--problems)"),
         ("rollback", "Undo a change"),
         ("pin", "Keep a package at a version"),
         ("unpin", "Remove a pin"),
@@ -584,7 +595,7 @@ ALIASES = {
     "admin": "team", "machines": "team", "load": "team", "password": "team", "login": "team",
     "licp": "license", "licence": "license", "key": "license", "tracking": "license",
     "json": "scripts", "yes": "scripts", "silent": "scripts", "exit-codes": "scripts", "automation": "scripts",
-    "doctor": "problems", "error": "problems", "errors": "problems", "troubleshooting": "problems", "fix-path": "problems",
+    "doctor": "problems", "activity": "problems", "error": "problems", "errors": "problems", "troubleshooting": "problems", "fix-path": "problems",
     "manual": "start", "self-update": "start",
 }
 

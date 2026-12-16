@@ -686,7 +686,14 @@ this computer. The admin signs in with the admin account and sees every computer
 
 **What the dashboard shows:** the IP address, OS, processor, memory, disks, CPU and memory over
 time, which installed package is using how much CPU and memory, every installed package, waiting
-updates (with the `smartpm upgrade` command), and recent changes.
+updates (with the `smartpm upgrade` command), recent changes, the smartpm commands run there and
+**the errors the person hit** (with the fix smartpm showed, or the file and line of a smartpm crash).
+
+The admin's page also has **Problems users hit** (every machine, last 14 days, newest first; press
+**Mark resolved** after helping) and **All packages on all machines** (each package with its
+versions and which computers have it; a second tab shows which packages use the most CPU and
+memory). A failed command reaches the dashboard within a couple of minutes, without waiting for
+the next install. Join codes, passwords and tokens typed in commands are masked first.
 
 **Every day:** nothing to do. After each install, upgrade or uninstall smartpm updates the
 dashboard and prints `Your dashboard: <link>`. Other commands:
@@ -697,6 +704,7 @@ dashboard and prints `Your dashboard: <link>`. Other commands:
 | `smartpm link --new-password` | Forgot the password: get a new one |
 | `smartpm report` | Send fresh figures now (`--every 15`: every 15 minutes) |
 | `smartpm usage` | The same load figures in this terminal |
+| `smartpm activity --problems` | The errors smartpm hit on this computer (what your admin sees) |
 | `smartpm link --leave` | Leave the dashboard (the server removes this computer) |
 | `smartpm server join-code --new` | (admin) a new join code; the old one stops working |
 | `smartpm server users` | (admin) every sign-in and its computer |

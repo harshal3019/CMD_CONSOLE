@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.17 - 2026-12-16
 
 ### Changed
 - Downloads and usage: changes smartpm refused (policy, safety, a package for another OS) are

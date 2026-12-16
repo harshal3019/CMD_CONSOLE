@@ -1516,6 +1516,15 @@ def server_start(
                           "Only join codes: --require-join-code", style="dim", markup=False, soft_wrap=True)
         if admin_pw:
             print_login("Admin sign-in (first start):", fleet.ADMIN, admin_pw, urls[0])
+        else:
+            console.print(f"  Admin sign-in: {fleet.ADMIN} (password shown at the first start; forgot it? "
+                          f"smartpm server reset-password {fleet.ADMIN})", markup=False, soft_wrap=True)
+        if not store.machines():
+            local = f"{scheme}://127.0.0.1:{port}"
+            console.print("  No machine has joined yet, so the dashboard is empty: it shows the machines that "
+                          "joined, not the admin.", style="yellow", markup=False, soft_wrap=True)
+            console.print(f"  To show this computer too, in another terminal: smartpm join {local}"
+                          + (f" --code {code}" if require_join_code else ""), style="yellow", markup=False, soft_wrap=True)
         if not tls_cert:
             console.print("  Plain HTTP: anyone on this network can read the traffic. Use --tls-cert/--tls-key on shared networks.",
                           style="dim", markup=False)

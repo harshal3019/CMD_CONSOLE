@@ -222,6 +222,24 @@ def test_match_tasks_fuzzy():
     assert tasks[0] == "containers"
 
 
+def test_match_tasks_prefers_tasks_that_cover_every_word():
+    def tasks(q):
+        return [t for t, _ in match_tasks(q, load_catalog())]
+
+    assert tasks("pdf editor") == ["pdf editor"]  # not the code editor
+    assert tasks("merge pdf files") == ["pdf editor"]  # "files" says nothing
+    assert tasks("a tool for pdf")[:2] == ["pdf viewer", "pdf editor"]
+    assert tasks("edit json in terminal") == ["json processor"]
+    assert tasks("editor")[0] == "code editor"  # one word: partial matches still listed
+    assert tasks("screen recorder") == []  # nothing in the catalog: Claude or "no match"
+
+
+def test_catalog_pdf_entries_are_winget_ids():
+    cat = load_catalog()
+    ids = {c["id"] for t in ("pdf viewer", "pdf editor") for c in cat[t]["candidates"]}
+    assert {"SumatraPDF.SumatraPDF", "geeksoftwareGmbH.PDF24Creator", "PDFsam.PDFsam"} <= ids
+
+
 def test_resolve_command_windows_shims(monkeypatch):
     from smartpm import runner as r
 

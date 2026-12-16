@@ -57,20 +57,34 @@ def load_catalog() -> dict:
     return json.loads(text)["tasks"]
 
 
+#: Words that say nothing about the task ("a tool for pdf" means "pdf").
+STOPWORDS = {"a", "an", "the", "for", "to", "in", "on", "of", "and", "with", "my", "app", "tool", "tools",
+             "software", "program", "something", "some", "file", "files", "using", "from"}
+
+
 def match_tasks(query: str, catalog: dict) -> list[tuple[str, float]]:
-    """Tasks matching a free-text query, with a match score in [0, 1]."""
+    """Tasks matching a free-text query, with a match score in [0, 1].
+
+    A task whose name and keywords contain every word of the query (ignoring words such as "a" or
+    "tool") is a full match. When there is one, partial matches are left out: "pdf editor" must
+    not suggest a code editor just because both are editors.
+    """
     q = query.lower().strip()
     words = set(q.split())
-    hits: list[tuple[str, float]] = []
+    content = (words - STOPWORDS) or words
+    hits: list[tuple[str, float, bool]] = []
     for task, spec in catalog.items():
-        if q == task or q in spec.get("keywords", []):
-            hits.append((task, 1.0))
-            continue
         terms = {task, *spec.get("keywords", [])}
+        if q == task or q in spec.get("keywords", []):
+            hits.append((task, 1.0, True))
+            continue
+        vocab = {w for t in terms for w in t.split()}
         overlap = max((len(words & set(t.split())) / max(len(t.split()), 1) for t in terms), default=0.0)
         if overlap or any(q in t for t in terms):
-            hits.append((task, max(overlap, 0.5)))
-    return sorted(hits, key=lambda h: -h[1])
+            hits.append((task, max(overlap, 0.5), content <= vocab or any(q in t for t in terms)))
+    if any(full for _, _, full in hits):
+        hits = [h for h in hits if h[2]]
+    return [(task, score) for task, score, _ in sorted(hits, key=lambda h: -h[1])]
 
 
 def _rank_points(rank: int) -> float:

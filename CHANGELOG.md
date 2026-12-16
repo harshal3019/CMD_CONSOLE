@@ -2,6 +2,20 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- `smartpm recommend "pdf editor"` suggested code editors: a task whose words cover the whole query
+  is now preferred and partial matches are left out (one-word queries still list partial matches).
+  The catalog has **pdf viewer** (SumatraPDF, Adobe Reader) and **pdf editor** (PDF24, PDFsam,
+  LibreOffice) tasks, and "edit json in terminal" finds jq.
+
+### Changed
+- Central dashboard with no machine joined yet: the admin page explains that it shows joined
+  computers (not the admin), and how to add this computer, other computers, or all of them by
+  `SMARTPM_SERVER` / policy. `smartpm server start` says the same, and how to reset a forgotten
+  admin password.
+
 ## 0.1.17 - 2026-12-16
 
 ### Changed

@@ -422,12 +422,26 @@ async function showAll() {
           h("td", { class: "muted" }, m.last_seen ? ago(m.last_seen) : "no report yet",
             m.offline && m.last_seen ? h("div", {}, h("span", { class: "badge b-bad" }, "offline")) : null))));
       if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 9, class: "empty" },
-        ms.length ? "No machine matches." : "No machine has joined yet. On a machine run: smartpm join <this server's address> --code <join code>")));
+        ms.length ? "No machine matches." : "No machine has joined yet (see Getting started above).")));
     };
     filter.addEventListener("input", fill);
     fill();
-    main.replaceChildren(
-      h("div", { class: "stats" }, stat("Machines", ms.length, offline ? offline + " offline (no report for 3+ days)" : "all reporting"),
+    const here = location.protocol + "//" + location.host;
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(location.host);
+    const start = ms.length ? null : h("div", { class: "panel" }, h("h2", {}, "Getting started: no machine has joined yet"),
+      h("div", {}, "This dashboard shows the computers that joined it: their system, packages, activity and problems. ",
+        "The admin account only views them, so the page stays empty until the first computer joins. ",
+        "The computer running the server is not on it either until it joins."),
+      h("table", {}, h("tbody", {},
+        h("tr", {}, h("th", {}, "This computer"), h("td", {}, "In another terminal: ", h("code", {}, "smartpm join " + (local ? here : "http://127.0.0.1:" + (location.port || "8800"))))),
+        h("tr", {}, h("th", {}, "Other computers"), h("td", {}, h("code", {}, "smartpm join " + (local ? "http://<this server's office IP>:" + (location.port || "8800") : here)),
+          h("div", { class: "muted" }, local ? "Use an address of this server the other computers can reach (smartpm server start prints them); they need smartpm installed and port " + (location.port || "8800") + " open in this computer's firewall."
+            : "They need smartpm installed and this address reachable."))),
+        h("tr", {}, h("th", {}, "Without a command"), h("td", {}, "Set ", h("code", {}, "SMARTPM_SERVER"), " to the server address on each computer (or ",
+          h("code", {}, "dashboard: server:"), " in the smartpm policy): the first smartpm command there joins it.")))),
+      h("div", { class: "note" }, "Each joined computer prints its own username and password once; this page refreshes every minute."));
+    main.replaceChildren(...[start,
+      h("div", { class: "stats" }, stat("Machines", ms.length, !ms.length ? "none joined yet" : offline ? offline + " offline (no report for 3+ days)" : "all reporting"),
         stat("Packages installed", ms.reduce((a, m) => a + (m.installed || 0), 0), "across all machines"),
         stat("Updates waiting", outdated, "across all machines"),
         stat("Update issues", issues, issues ? withIssues + " machine" + (withIssues > 1 ? "s" : "") + ": updates that would not run there" : "none found"),
@@ -441,7 +455,7 @@ async function showAll() {
           h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "RAM"), h("th", {}, "Busiest packages"),
           h("th", { class: "num" }, "Installed"), h("th", { class: "num" }, "Updates"), h("th", {}, "Last report"))), body))),
       statsPanel(st, d => { kept.statDays = d; render(); }),
-      packagesPanel(pkgs));
+      packagesPanel(pkgs)].filter(Boolean));
   };
   await render();
   timer = setInterval(render, 60000);

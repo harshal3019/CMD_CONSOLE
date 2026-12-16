@@ -453,7 +453,10 @@
         "jq",
         "json",
         "json cli",
-        "query json"
+        "query json",
+        "edit json",
+        "json in terminal",
+        "view json"
       ],
       "candidates": [
         {
@@ -960,6 +963,56 @@
           "ecosystem": "apt",
           "id": "httpie",
           "why": "HTTPie from the distribution"
+        }
+      ]
+    },
+    "pdf viewer": {
+      "keywords": [
+        "pdf",
+        "pdf reader",
+        "pdf viewer",
+        "read pdf",
+        "open pdf"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "winget",
+          "id": "SumatraPDF.SumatraPDF",
+          "why": "Small, fast PDF reader"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "Adobe.Acrobat.Reader.64-bit",
+          "why": "Adobe's PDF reader (forms, signing)"
+        }
+      ]
+    },
+    "pdf editor": {
+      "keywords": [
+        "pdf editor",
+        "edit pdf",
+        "merge pdf",
+        "split pdf",
+        "combine pdf",
+        "compress pdf",
+        "pdf tools",
+        "pdf converter"
+      ],
+      "candidates": [
+        {
+          "ecosystem": "winget",
+          "id": "geeksoftwareGmbH.PDF24Creator",
+          "why": "Free PDF tools: edit, merge, split, convert, compress"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "PDFsam.PDFsam",
+          "why": "Split, merge and rotate PDF files"
+        },
+        {
+          "ecosystem": "winget",
+          "id": "TheDocumentFoundation.LibreOffice",
+          "why": "Office suite; Draw opens and edits PDFs"
         }
       ]
     }

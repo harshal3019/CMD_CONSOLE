@@ -49,7 +49,7 @@ The roadmap is below.
 
 ## Install
 
-**New to smartpm? Read the step-by-step [user manual](docs/MANUAL.md).** Changes per version: [CHANGELOG](CHANGELOG.md).
+**New to smartpm? Read the step-by-step [user manual](docs/MANUAL.md).** Every command with examples: [command reference](docs/COMMANDS.md). Changes per version: [CHANGELOG](CHANGELOG.md).
 
 **`'smartpm' is not recognized` after `pip install`?** pip put the command in a folder that is not on
 PATH. Run `python -m smartpm doctor --fix-path`, then open a new terminal.

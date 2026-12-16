@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.15 - 2026-12-16
 
 ### Added
 - Activity log: every smartpm command is recorded on the machine (what ran, ok / failed / blocked /

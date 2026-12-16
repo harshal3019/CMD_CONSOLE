@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.16 - 2026-12-16
 
 ### Added
 - Central dashboard: **Downloads and usage** (`GET /api/stats?days=7|30|90|365`). The server now

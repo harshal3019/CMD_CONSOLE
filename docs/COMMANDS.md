@@ -30,17 +30,43 @@ Every smartpm command, what it does, its options and examples. Written for smart
 
 ## First steps
 
+### 1. Install smartpm
+
+Pick one way:
+
+| Way | Needs Python? | Install | Update later |
+|---|---|---|---|
+| pip | Yes, 3.10 or newer | `python -m pip install -U smartpm` | `smartpm self-update` |
+| pipx (keeps smartpm apart from your other Python packages) | Yes, 3.10 or newer, plus pipx | `pipx install smartpm` | `smartpm self-update` |
+| Standalone exe | **No** | Download `smartpm-<version>-windows-x64.exe` from the [releases page](https://github.com/harshal3019/CMD_CONSOLE/releases), rename it to `smartpm.exe` and put it in a folder on your PATH | Download the new one (`smartpm self-update --check` tells you when) |
+
+- No Python on the computer? Use the exe.
+- `python -m pip` works even when the plain `pip` command is "not recognized". On Windows,
+  `py -m pip install -U smartpm` works too.
+- Check it worked: `smartpm --version`.
+- winget (`winget install harshal3019.smartpm`) is coming; smartpm is not in winget yet.
+
+### 2. Use it
+
 ```cmd
-pip install -U smartpm                       :: install or update smartpm
-smartpm doctor                               :: which package managers are ready
-smartpm find 7zip                            :: find the package and its exact name
-smartpm install winget:7zip.7zip --dry-run   :: see the plan; nothing changes
-smartpm install winget:7zip.7zip             :: install it
-smartpm rollback                             :: changed your mind? undo the last change
+:: which package managers are ready
+smartpm doctor
+
+:: find the package and its exact name
+smartpm find 7zip
+
+:: see the plan; nothing changes
+smartpm install winget:7zip.7zip --dry-run
+
+:: install it
+smartpm install winget:7zip.7zip
+
+:: changed your mind? undo the last change
+smartpm rollback
 ```
 
-If Windows says `'smartpm' is not recognized`, run `python -m smartpm doctor --fix-path` and open
-a new terminal.
+If Windows says `'smartpm' is not recognized` after a pip install, run
+`python -m smartpm doctor --fix-path` and open a new terminal.
 
 ---
 

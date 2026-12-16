@@ -535,8 +535,8 @@ before they are written. `SMARTPM_NO_ACTIVITY=1` turns the log off.
 
 **Downloads and usage.** The server keeps every install, upgrade, uninstall and smartpm command
 machines report, and which packages were running each day (for 400 days). The admin's page shows,
-for the last 7, 30 or 90 days or a year: how many packages were installed, upgraded, uninstalled
-or failed, a chart per day, the most installed packages, the most used ones (machine-days running,
+for the last 7, 30 or 90 days or a year: how many packages were installed, upgraded, uninstalled,
+failed or blocked by smartpm, a chart per day, the most installed packages, the most used ones (machine-days running,
 average CPU and memory), the most looked-up ones (`info`, `search`, `why`), totals per user, every
 change with its time, machine and user, and how often each command ran. Users see their own. A
 joined machine reports after each change, after an error, and at most hourly while smartpm is used.

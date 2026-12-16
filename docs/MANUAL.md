@@ -696,15 +696,15 @@ memory). A failed command reaches the dashboard within a couple of minutes, with
 the next install. Join codes, passwords and tokens typed in commands are masked first.
 
 **Downloads and usage** (admin page; each user sees their own on their machine page): pick 7 days,
-30 days, 90 days or 1 year. It shows how many packages were installed, upgraded, uninstalled and
-failed, a chart per day (hover a day for its numbers, or open the table under it), and tabs:
+30 days, 90 days or 1 year. It shows how many packages were installed, upgraded, uninstalled,
+failed (started but did not finish) and blocked (smartpm refused: policy, safety, wrong OS), a chart per day (hover a day for its numbers, or open the table under it), and tabs:
 
 | Tab | What it lists |
 |---|---|
-| Most installed | Each package: times installed, upgraded, uninstalled, failed; on how many machines; by whom; when last |
+| Most installed | Each package: times installed, upgraded, uninstalled, failed, blocked; on how many machines; by whom; when last |
 | Most used | Packages whose programs were running: on how many machine-days, average CPU and memory |
 | Most looked up | Packages people checked with `smartpm info`, `search` or `why` |
-| By user | Installs, upgrades, uninstalls, failures and commands per person |
+| By user | Installs, upgrades, uninstalls, failed, blocked and commands per person |
 | Every change | Each install, upgrade and uninstall: when, which package and version, which machine and user |
 | Commands | How often each smartpm command ran, and how often with an error |
 

@@ -2,6 +2,16 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+- Downloads and usage: changes smartpm refused (policy, safety, a package for another OS) are
+  counted as **Blocked**, separate from **Failed** (started but did not finish): in the totals,
+  the day table, most installed, per user and every change.
+- A machine's page: the Updates table shows the upgrade command under the package name and both
+  versions in one column, so it fits next to Installed packages; the note on when a machine
+  reports mentions errors and the hourly report.
+
 ## 0.1.16 - 2026-12-16
 
 ### Added

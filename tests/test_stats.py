@@ -46,20 +46,23 @@ def test_changes_add_up_across_reports_without_double_counting():
     rb = report(ips=("10.0.0.40",))
     rb["system"]["hostname"] = "PC-40"
     rb["history"] = [change(clock, "install", "winget:git.git", 2), change(clock, "install", "npm:left-pad", 2, "failed"),
-                     change(clock, "uninstall", "pip:requests", 0)]
+                     change(clock, "uninstall", "pip:requests", 0), change(clock, "install", "npm:fsevents", 0, "blocked")]
     send(api, b, rb, "10.0.0.40")
 
     st = call(api, "GET", "/api/stats", session=sign_in(api, "admin", admin_pw)).payload
     assert st["totals"]["install"] == 3 and st["totals"]["upgrade"] == 1 and st["totals"]["uninstall"] == 1
-    assert st["totals"]["failed"] == 1 and st["totals"]["packages"] == 3
+    assert st["totals"]["failed"] == 1 and st["totals"]["blocked"] == 1 and st["totals"]["packages"] == 4
+    fsevents = next(p for p in st["top_installed"] if p["package"] == "npm:fsevents")
+    assert fsevents["blocked"] == 1 and fsevents["failed"] == 0 and fsevents["install"] == 0
+    assert st["by_day"][-1]["blocked"] == 1 and st["by_day"][-1]["failed"] == 0
     git = st["top_installed"][0]
     assert git["package"].lower() == "winget:git.git" and git["install"] == 2 and git["upgrade"] == 1
     assert git["machines"] == sorted([a["machine_id"], b["machine_id"]]) and git["users"] == ["alex", "sam"]
     assert len(st["by_day"]) == 30 and sum(d["install"] for d in st["by_day"]) == 3
     assert st["by_day"][-1]["upgrade"] == 1 and st["by_day"][-1]["uninstall"] == 1
-    assert len(st["recent"]) == 6 and st["recent"][0]["hostname"] in ("PC-23", "PC-40")
+    assert len(st["recent"]) == 7 and st["recent"][0]["hostname"] in ("PC-23", "PC-40")
     users = {u["username"]: u for u in st["users"]}
-    assert users["alex"]["install"] == 2 and users["sam"]["failed"] == 1
+    assert users["alex"]["install"] == 2 and users["sam"]["failed"] == 1 and users["sam"]["blocked"] == 1
 
     mine = call(api, "GET", "/api/stats", session=sign_in(api, "sam", b["password"])).payload
     assert mine["machines"] == 1 and mine["totals"]["install"] == 1 and {u["username"] for u in mine["users"]} == {"sam"}

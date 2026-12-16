@@ -474,38 +474,29 @@ class Store:
             machines = self.db.execute("SELECT COUNT(*) FROM machines m WHERE 1 = 1" + where, arg).fetchone()[0]
 
         day_list = [datetime.fromtimestamp(now - i * 86400, timezone.utc).date().isoformat() for i in range(days - 1, -1, -1)]
-        by_day = {d: {"day": d, "install": 0, "upgrade": 0, "uninstall": 0, "failed": 0} for d in day_list}
-        totals = {"install": 0, "upgrade": 0, "uninstall": 0, "rollback": 0, "failed": 0}
+        zero = {"install": 0, "upgrade": 0, "uninstall": 0, "failed": 0, "blocked": 0}
+        by_day = {d: {"day": d, **zero} for d in day_list}
+        totals = {**zero, "rollback": 0}
         top: dict[str, dict[str, Any]] = {}
         people: dict[str, dict[str, Any]] = {}
         for c in changes:
-            ok = c["status"] == "ok"
-            op = c["op"]
-            if ok:
-                totals[op] = totals.get(op, 0) + 1
-            else:
-                totals["failed"] += 1
+            # ok changes count by their op; a change smartpm refused (policy, safety, wrong OS) is
+            # "blocked", anything else that did not finish is "failed"
+            key = c["op"] if c["status"] == "ok" else ("blocked" if c["status"] == "blocked" else "failed")
+            totals[key] = totals.get(key, 0) + 1
             d = by_day.get(c["happened"][:10])
-            if d is not None:
-                key = op if ok and op in d else ("failed" if not ok else None)
-                if key:
-                    d[key] += 1
+            if d is not None and key in d:
+                d[key] += 1
             ref = c["package"]
-            t = top.setdefault(ref.lower(), {"package": ref, "install": 0, "upgrade": 0, "uninstall": 0, "failed": 0,
-                                             "machines": set(), "users": set(), "last": ""})
-            if ok and op in t:
-                t[op] += 1
-            elif not ok:
-                t["failed"] += 1
+            t = top.setdefault(ref.lower(), {"package": ref, **zero, "machines": set(), "users": set(), "last": ""})
+            if key in t:
+                t[key] += 1
             t["machines"].add(c["machine_id"])
             t["users"].add(c["username"])
             t["last"] = max(t["last"], c["happened"])
-            u = people.setdefault(c["username"], {"username": c["username"], "install": 0, "upgrade": 0, "uninstall": 0,
-                                                  "failed": 0, "commands": 0, "last": ""})
-            if ok and op in u:
-                u[op] += 1
-            elif not ok:
-                u["failed"] += 1
+            u = people.setdefault(c["username"], {"username": c["username"], **zero, "commands": 0, "last": ""})
+            if key in u:
+                u[key] += 1
             u["last"] = max(u["last"], c["happened"])
 
         cmd_count: dict[str, dict[str, Any]] = {}
@@ -514,8 +505,7 @@ class Store:
             g = cmd_count.setdefault(c["command"], {"command": c["command"], "count": 0, "problems": 0})
             g["count"] += 1
             g["problems"] += 0 if c["kind"] == "ok" else 1
-            u = people.setdefault(c["username"], {"username": c["username"], "install": 0, "upgrade": 0, "uninstall": 0,
-                                                  "failed": 0, "commands": 0, "last": ""})
+            u = people.setdefault(c["username"], {"username": c["username"], **zero, "commands": 0, "last": ""})
             u["commands"] += 1
             u["last"] = max(u["last"], c["happened"])
             if c["command"] in LOOKUP_COMMANDS:
@@ -564,7 +554,7 @@ class Store:
             "totals": {**totals, "packages": len(top), "commands": len(commands),
                        "lookups": sum(x["count"] for x in looked.values())},
             "by_day": list(by_day.values()),
-            "top_installed": done(sorted(top.values(), key=lambda t: (-(t["install"] + t["upgrade"]), -t["failed"],
+            "top_installed": done(sorted(top.values(), key=lambda t: (-(t["install"] + t["upgrade"]), -(t["failed"] + t["blocked"]),
                                                                       t["package"].lower()))[:200]),
             "most_used": done(sorted(most_used, key=lambda g: (-g["machine_days"], -len(g["machines"]), -g["avg_ram_mb"]))[:200]),
             "looked_up": done(sorted(looked.values(), key=lambda x: (-x["count"], x["package"].lower()))[:100]),

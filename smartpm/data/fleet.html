@@ -50,6 +50,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 td .muted, .muted { color: var(--muted); font-size: 12.5px; }
 tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft); }
 code, .mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; overflow-wrap: normal; }
 .badge { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .b-ok { background: var(--ok-soft); color: var(--ok); } .b-warn { background: var(--warn-soft); color: var(--warn); }
 .b-bad { background: var(--bad-soft); color: var(--bad); } .b-mute { background: var(--chip); color: var(--muted); }
@@ -235,7 +236,7 @@ function dayChart(days) {
     }
     const hit = mk("rect", { class: "hit", x: i * slot, y: 0, width: slot, height: H });
     const t = mk("title", {});
-    t.textContent = d.day + ": " + d.install + " installed, " + d.upgrade + " upgraded, " + d.uninstall + " uninstalled" + (d.failed ? ", " + d.failed + " failed" : "");
+    t.textContent = d.day + ": " + d.install + " installed, " + d.upgrade + " upgraded, " + d.uninstall + " uninstalled" + (d.failed ? ", " + d.failed + " failed" : "") + (d.blocked ? ", " + d.blocked + " blocked" : "");
     hit.append(t);
     svg.insertBefore(hit, svg.firstChild);
   });
@@ -258,10 +259,11 @@ function statsPanel(st, onRange) {
     const match = (...xs) => !q || xs.join(" ").toLowerCase().includes(q);
     const tab = kept.statTab;
     if (tab === tabs[0]) {
-      body.replaceChildren(table([["Package"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Machines", 1], ["Users"], ["Last"]],
+      body.replaceChildren(table([["Package"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Blocked", 1], ["Machines", 1], ["Users"], ["Last"]],
         st.top_installed.filter(p => match(p.package, ...p.users)).map(p => h("tr", {}, h("td", {}, h("b", {}, p.package)),
           h("td", { class: "num" }, p.install), h("td", { class: "num" }, p.upgrade), h("td", { class: "num" }, p.uninstall),
-          h("td", { class: "num" }, p.failed ? h("span", { class: "badge b-bad" }, p.failed) : "0"), h("td", { class: "num" }, p.machines.length),
+          h("td", { class: "num" }, p.failed ? h("span", { class: "badge b-bad" }, p.failed) : "0"),
+          h("td", { class: "num" }, p.blocked ? h("span", { class: "badge b-warn" }, p.blocked) : "0"), h("td", { class: "num" }, p.machines.length),
           h("td", { class: "muted" }, list(p.users, 6)), h("td", { class: "muted" }, when(p.last)))),
         "No installs, upgrades or uninstalls in this period."));
     } else if (tab === tabs[1]) {
@@ -279,10 +281,11 @@ function statsPanel(st, onRange) {
           h("td", { class: "num" }, x.count), h("td", { class: "muted" }, list(x.users, 6)), h("td", { class: "muted" }, when(x.last)))),
         "Nobody looked a package up (smartpm info, search or why) in this period."));
     } else if (tab === tabs[3]) {
-      body.replaceChildren(table([["User"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Commands", 1], ["Last active"]],
+      body.replaceChildren(table([["User"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Blocked", 1], ["Commands", 1], ["Last active"]],
         st.users.filter(u => match(u.username)).map(u => h("tr", {}, h("td", {}, h("b", {}, u.username)),
           h("td", { class: "num" }, u.install), h("td", { class: "num" }, u.upgrade), h("td", { class: "num" }, u.uninstall),
-          h("td", { class: "num" }, u.failed ? h("span", { class: "badge b-bad" }, u.failed) : "0"), h("td", { class: "num" }, u.commands),
+          h("td", { class: "num" }, u.failed ? h("span", { class: "badge b-bad" }, u.failed) : "0"),
+          h("td", { class: "num" }, u.blocked ? h("span", { class: "badge b-warn" }, u.blocked) : "0"), h("td", { class: "num" }, u.commands),
           h("td", { class: "muted" }, when(u.last)))),
         "No activity in this period."));
     } else if (tab === tabs[4]) {
@@ -290,7 +293,7 @@ function statsPanel(st, onRange) {
         st.recent.filter(c => match(c.package, c.op, c.hostname, c.username, c.ip)).map(c => h("tr", {}, h("td", { class: "muted" }, when(c.when)),
           h("td", {}, c.op), h("td", {}, h("b", {}, c.package)), h("td", { class: "mono" }, [c.from, c.to].filter(Boolean).join(" -> ") || "-"),
           h("td", {}, h("a", { href: "#", onclick: ev => { ev.preventDefault(); go("/machine/" + encodeURIComponent(c.ip || "") + "?id=" + c.machine_id); } }, c.hostname || "?")),
-          h("td", {}, c.username), h("td", {}, h("span", { class: "badge " + (c.status === "ok" ? "b-ok" : "b-bad") }, c.status)))),
+          h("td", {}, c.username), h("td", {}, h("span", { class: "badge " + (c.status === "ok" ? "b-ok" : c.status === "blocked" ? "b-warn" : "b-bad") }, c.status)))),
         "No changes in this period."));
       if (st.recent.length >= 300) body.append(h("div", { class: "note" }, "Showing the newest 300. Pick a shorter period or filter to see others."));
     } else {
@@ -305,19 +308,21 @@ function statsPanel(st, onRange) {
     onclick: () => { kept.statTab = x; panel.replaceWith(statsPanel(st, onRange)); } }, x)), filter);
   const range = h("span", { class: "range", style: "margin-left:10px" }, [7, 30, 90, 365].map(d =>
     h("button", { class: d === st.days ? "primary" : "", onclick: () => onRange(d) }, d === 365 ? "1 year" : d + " days")));
-  const active = st.by_day.filter(d => d.install + d.upgrade + d.uninstall + d.failed);
+  const active = st.by_day.filter(d => d.install + d.upgrade + d.uninstall + d.failed + (d.blocked || 0));
   fill();
   panel.append(h("h2", {}, me.role === "admin" ? "Downloads and usage" : "Your downloads and usage",
-      h("small", {}, "installs, upgrades and uninstalls by smartpm on " + st.machines + " machine" + (st.machines === 1 ? "" : "s")), range),
+      h("small", {}, "installs, upgrades and uninstalls by smartpm on " + st.machines + " machine" + (st.machines === 1 ? "" : "s") +
+        "; " + t.packages + " different package" + (t.packages === 1 ? "" : "s")), range),
     h("div", { class: "stats" }, stat("Installed", t.install, "packages downloaded and installed"), stat("Upgraded", t.upgrade, "packages updated"),
-      stat("Uninstalled", t.uninstall, "packages removed"), stat("Failed", t.failed, t.failed ? "see Problems users hit" : "none"),
-      stat("Different packages", t.packages, "touched in this period"), stat("Commands run", t.commands, t.lookups + " package lookups")),
+      stat("Uninstalled", t.uninstall, "packages removed"), stat("Failed", t.failed, t.failed ? "started but did not finish" : "none"),
+      stat("Blocked", t.blocked || 0, t.blocked ? "stopped by smartpm (policy, safety, wrong OS)" : "none"), stat("Commands run", t.commands, t.lookups + " package lookups")),
     h("div", { class: "legend" }, OPS.map(([, label, color]) => h("span", {}, h("i", { style: "height:10px;width:10px;border-radius:2px;background:" + color }), label)),
       h("span", {}, "per day (UTC); hover a day for its numbers")),
     dayChart(st.by_day),
     h("details", {}, h("summary", {}, "Show the days as a table"), active.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Day"),
-      ...OPS.map(([, label]) => h("th", { class: "num" }, label)), h("th", { class: "num" }, "Failed"))),
-      h("tbody", {}, active.slice().reverse().map(d => h("tr", {}, h("td", {}, d.day), ...OPS.map(([k]) => h("td", { class: "num" }, d[k])), h("td", { class: "num" }, d.failed)))))
+      ...OPS.map(([, label]) => h("th", { class: "num" }, label)), h("th", { class: "num" }, "Failed"), h("th", { class: "num" }, "Blocked"))),
+      h("tbody", {}, active.slice().reverse().map(d => h("tr", {}, h("td", {}, d.day), ...OPS.map(([k]) => h("td", { class: "num" }, d[k])),
+        h("td", { class: "num" }, d.failed), h("td", { class: "num" }, d.blocked || 0)))))
       : h("div", { class: "empty" }, "No changes in this period.")),
     h("div", { style: "height:12px" }), tabBar, body,
     h("div", { class: "note" }, "Counted from the reports machines send (after each change, after an error, and at most hourly while smartpm is used). Kept for 400 days."));
@@ -513,7 +518,7 @@ function draw(m, st, rerender) {
       h("tr", {}, h("th", {}, "Disks"), h("td", {}, disks.map(d => d.mount + " " + d.used_gb + " / " + d.total_gb + " GB (" + d.percent + "%)").join("   ") || "-")),
       h("tr", {}, h("th", {}, "smartpm"), h("td", {}, (r.smartpm && r.smartpm.version) || "-", " on Python ", (r.smartpm && r.smartpm.python) || "-")),
       h("tr", {}, h("th", {}, "Up since"), h("td", {}, s.boot_time ? new Date(s.boot_time * 1000).toLocaleString() : "-")))),
-    h("div", { class: "note" }, "Figures are from the last report. The machine sends one after every install, upgrade or uninstall; run ", h("code", {}, "smartpm report"), " on it for a fresh one."));
+    h("div", { class: "note" }, "Figures are from the last report. The machine sends one after every install, upgrade or uninstall, after an error, and at most hourly while smartpm is used; run ", h("code", {}, "smartpm report"), " on it for a fresh one."));
 
   const stats = h("div", { class: "stats" },
     stat("CPU load", pct(s.cpu_percent), (s.process_count || 0) + " programs running", s.cpu_percent),
@@ -565,13 +570,13 @@ function draw(m, st, rerender) {
   const me = upd.smartpm || {};
   const ups = h("div", { class: "panel" }, h("h2", {}, "Updates", h("small", {}, upRows.length + " waiting" + (upd.issues ? ", " + upd.issues + " would not run here" : ""))),
     me.newer ? h("div", { class: "note" }, "smartpm " + me.latest + " is available (this machine has " + me.current + "). On it run ", h("code", {}, "smartpm self-update"), ".") : null,
-    upRows.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Installed"), h("th", {}, "Newest"), h("th", {}, "On this machine"), h("th", {}, "Command"))),
+    upRows.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Package and command"), h("th", {}, "Installed -> newest"), h("th", {}, "On this machine"))),
       h("tbody", {}, upRows.map(([e, n, c, l]) => {
         const p = problems[(e + ":" + n).toLowerCase()];
-        return h("tr", {}, h("td", {}, n), h("td", { class: "mono" }, c || "-"), h("td", { class: "mono" }, l || "-"),
+        return h("tr", {}, h("td", {}, h("div", {}, n), p ? null : h("div", { class: "muted" }, h("code", {}, "smartpm upgrade " + e + ":" + n))),
+          h("td", { class: "mono" }, h("div", { class: "nowrap" }, c || "-"), h("div", { class: "nowrap" }, "-> " + (l || "-"))),
           h("td", {}, p ? h("span", {}, h("span", { class: "badge b-bad" }, "won't run"), " ", p.issue, p.fix ? h("div", { class: "muted" }, "Fix: " + p.fix) : null)
-            : (upd.checked && (e === "pypi" || e === "npm")) ? h("span", { class: "badge b-ok" }, "ok") : h("span", { class: "muted" }, "-")),
-          h("td", {}, p ? h("span", { class: "muted" }, "-") : h("code", {}, "smartpm upgrade " + e + ":" + n)));
+            : (upd.checked && (e === "pypi" || e === "npm")) ? h("span", { class: "badge b-ok" }, "ok") : h("span", { class: "muted" }, "-")));
       }))))
       : h("div", { class: "empty" }, "Everything is up to date."));
 
@@ -590,7 +595,7 @@ function draw(m, st, rerender) {
   const changes = h("div", { class: "panel" }, h("h2", {}, "Recent changes by smartpm"),
     hist.length ? h("table", {}, h("tbody", {}, hist.map(x => h("tr", {}, h("td", { class: "muted" }, String(x.when || "").replace("T", " ").slice(0, 16)),
       h("td", {}, x.op), h("td", {}, x.package), h("td", { class: "mono" }, [x.from, x.to].filter(Boolean).join(" -> ")),
-      h("td", {}, h("span", { class: "badge " + (x.status === "ok" ? "b-ok" : "b-bad") }, x.status), x.detail ? h("div", { class: "muted" }, x.detail) : null)))))
+      h("td", {}, h("span", { class: "badge " + (x.status === "ok" ? "b-ok" : x.status === "blocked" ? "b-warn" : "b-bad") }, x.status), x.detail ? h("div", { class: "muted" }, x.detail) : null)))))
       : h("div", { class: "empty" }, "No changes yet."));
 
   const plist = (m.problem_list || []).map(p => ({ ...p, machine_id: m.id, ip: m.ip, hostname: m.hostname, username: m.username }));

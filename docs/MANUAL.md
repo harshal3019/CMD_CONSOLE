@@ -695,6 +695,23 @@ versions and which computers have it; a second tab shows which packages use the 
 memory). A failed command reaches the dashboard within a couple of minutes, without waiting for
 the next install. Join codes, passwords and tokens typed in commands are masked first.
 
+**Downloads and usage** (admin page; each user sees their own on their machine page): pick 7 days,
+30 days, 90 days or 1 year. It shows how many packages were installed, upgraded, uninstalled and
+failed, a chart per day (hover a day for its numbers, or open the table under it), and tabs:
+
+| Tab | What it lists |
+|---|---|
+| Most installed | Each package: times installed, upgraded, uninstalled, failed; on how many machines; by whom; when last |
+| Most used | Packages whose programs were running: on how many machine-days, average CPU and memory |
+| Most looked up | Packages people checked with `smartpm info`, `search` or `why` |
+| By user | Installs, upgrades, uninstalls, failures and commands per person |
+| Every change | Each install, upgrade and uninstall: when, which package and version, which machine and user |
+| Commands | How often each smartpm command ran, and how often with an error |
+
+The server keeps these records for 400 days. A computer reports after each change, after an
+error, and at most once an hour while smartpm is used, so a computer that is switched off or not
+using smartpm adds nothing until it reports again.
+
 **Every day:** nothing to do. After each install, upgrade or uninstall smartpm updates the
 dashboard and prints `Your dashboard: <link>`. Other commands:
 

@@ -29,6 +29,9 @@ SECRET_OPTIONS = {"--code", "--join-code", "--token", "--password", "--secret", 
 INTERNAL = {("report", "--quiet"), ("updates", "--refresh")}
 #: Minimum seconds between two error reports sent to the dashboard.
 REPORT_GAP = 45
+#: After any other command, a joined machine sends a report when its last one is older than this,
+#: so commands such as ``info`` or ``search`` reach the dashboard statistics too.
+REFRESH_GAP = 3600
 
 _lock = threading.Lock()
 _URL_AUTH = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
@@ -147,18 +150,24 @@ def for_report() -> dict[str, Any]:
             "last_problem": probs[0]["when"] if probs else None}
 
 
-def report_soon() -> bool:
-    """After a failed command: send a dashboard report in the background (at most every few minutes)."""
+def mark_path() -> Path:
+    """Touched whenever a dashboard report is sent or started."""
+    return paths.data_dir() / "activity.reported"
+
+
+def report_soon(gap: float = REPORT_GAP) -> bool:
+    """Send a dashboard report in the background unless one went out in the last ``gap`` seconds.
+
+    Called after a failed command (short gap) and after any other command (``REFRESH_GAP``).
+    """
     from smartpm import agent
 
-    mark = paths.data_dir() / "activity.reported"
+    mark = mark_path()
     try:
-        if mark.exists() and time.time() - mark.stat().st_mtime < REPORT_GAP:
+        if mark.exists() and time.time() - mark.stat().st_mtime < gap:
             return False
         if not agent.load():
             return False
-        mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text(_now(), encoding="utf-8")
     except OSError:
         return False
     return agent.report_in_background()

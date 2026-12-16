@@ -2,6 +2,19 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Central dashboard: **Downloads and usage** (`GET /api/stats?days=7|30|90|365`). The server now
+  keeps every install, upgrade, uninstall, smartpm command and daily package use it receives
+  (400 days; a machine removed from the dashboard takes its records with it), so it shows how many
+  packages were installed, upgraded, uninstalled or failed, a chart per day, and tabs for the most
+  installed packages, the most used ones (on how many machine-days they were running, with average
+  CPU and memory), the most looked-up ones (`info`, `search`, `why`), totals per user, every change
+  (when, which machine, which user) and how often each command ran. Users see their own.
+- A joined machine also sends a report after any command when its last one is older than an hour,
+  so commands such as `info` and `search` reach the dashboard without an install.
+
 ## 0.1.15 - 2026-12-16
 
 ### Added

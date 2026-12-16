@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -264,6 +265,7 @@ def send(engine: Engine) -> dict[str, Any]:
         report["license"] = lic["key"]
     with _client(cfg) as c:
         data = _post(c, cfg["url"] + "/api/agent/report", body, cfg["token"])
+    touch_mark()
     if data.get("ip") and data["ip"] != cfg.get("ip"):
         cfg["ip"] = data["ip"]
         save(cfg)
@@ -275,7 +277,20 @@ def report_in_background() -> bool:
     """Start ``smartpm report --quiet`` detached, so an install does not wait for it."""
     if not load() or os.environ.get("SMARTPM_NO_REPORT"):
         return False
+    touch_mark()
     return spawn(["report", "--quiet"])
+
+
+def touch_mark() -> None:
+    """Note that a report is on its way (see ``activity.report_soon``)."""
+    from smartpm import activity
+
+    try:
+        mark = activity.mark_path()
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def spawn(args: list[str]) -> bool:

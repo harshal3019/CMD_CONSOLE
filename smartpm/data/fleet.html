@@ -10,6 +10,7 @@
   --accent: #2f6fde; --accent-soft: #e8f0fd; --ok: #1f8a4c; --ok-soft: #e5f5ec;
   --warn: #a5650b; --warn-soft: #fdf3e1; --bad: #c4352b; --bad-soft: #fbe9e7; --chip: #eef0f3;
   --cpu: #2f6fde; --ram: #8a4fd8;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
@@ -19,6 +20,7 @@
     --accent: #6c9eff; --accent-soft: #1e2a44; --ok: #4cc283; --ok-soft: #173326;
     --warn: #e0a64a; --warn-soft: #3a2c14; --bad: #f07067; --bad-soft: #3d1c1a; --chip: #262b35;
     --cpu: #6c9eff; --ram: #b58cf0; --shadow: none;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888;
   }
 }
 * { box-sizing: border-box; }
@@ -75,6 +77,11 @@ svg.chart { width: 100%; height: 120px; display: block; }
 .note { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
 .empty { color: var(--muted); padding: 10px 0; }
 .scroll { max-height: 460px; overflow: auto; }
+svg.days { width: 100%; height: 130px; display: block; }
+.axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+svg.days rect.hit { fill: transparent; } svg.days rect.hit:hover { fill: var(--chip); }
+.range button { padding: 4px 10px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
 a { color: var(--accent); }
 </style>
 </head>
@@ -207,6 +214,116 @@ function packagesPanel(data) {
   return box;
 }
 
+const OPS = [["install", "Installs", "var(--s1)"], ["upgrade", "Upgrades", "var(--s2)"], ["uninstall", "Uninstalls", "var(--s3)"]];
+function dayChart(days) {
+  const ns = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs) => { const el = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v)); return el; };
+  const W = 600, H = 130, n = days.length;
+  const max = Math.max(1, ...days.map(d => d.install + d.upgrade + d.uninstall));
+  const svg = mk("svg", { class: "days", viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none" });
+  svg.append(mk("line", { x1: 0, x2: W, y1: H, y2: H, stroke: "var(--line)", "stroke-width": 1 }));
+  const slot = W / n, bw = Math.max(1, Math.min(18, slot - 2));
+  days.forEach((d, i) => {
+    const x = i * slot + (slot - bw) / 2;
+    let y = H;
+    for (const [key, , color] of OPS) {
+      const v = d[key];
+      if (!v) continue;
+      const hgt = Math.max(2, v / max * (H - 6));
+      svg.append(mk("rect", { x, y: y - hgt, width: bw, height: Math.max(1, hgt - 2), rx: 2, fill: color }));
+      y -= hgt;
+    }
+    const hit = mk("rect", { class: "hit", x: i * slot, y: 0, width: slot, height: H });
+    const t = mk("title", {});
+    t.textContent = d.day + ": " + d.install + " installed, " + d.upgrade + " upgraded, " + d.uninstall + " uninstalled" + (d.failed ? ", " + d.failed + " failed" : "");
+    hit.append(t);
+    svg.insertBefore(hit, svg.firstChild);
+  });
+  const axis = h("div", { class: "axis" }, h("span", {}, days[0].day.slice(5)), h("span", {}, days[Math.floor((n - 1) / 2)].day.slice(5)), h("span", {}, days[n - 1].day.slice(5)));
+  return h("div", {}, svg, axis);
+}
+
+function statsPanel(st, onRange) {
+  const t = st.totals;
+  const tabs = ["Most installed", "Most used", "Most looked up", "By user", "Every change", "Commands"];
+  kept.statTab = kept.statTab || tabs[0];
+  const body = h("div");
+  const filter = keptInput("stat", "Filter packages, machines or users", () => fill());
+  const list = (xs, n) => xs.length > n ? xs.slice(0, n).join(", ") + " +" + (xs.length - n) : xs.join(", ");
+  const table = (head, rows, empty) => rows.length ? h("div", { class: "scroll tall" }, h("table", {},
+    h("thead", {}, h("tr", {}, head.map(([label, num]) => h("th", { class: num ? "num" : null }, label)))), h("tbody", {}, rows)))
+    : h("div", { class: "empty" }, empty);
+  const fill = () => {
+    const q = (kept.stat || "").toLowerCase();
+    const match = (...xs) => !q || xs.join(" ").toLowerCase().includes(q);
+    const tab = kept.statTab;
+    if (tab === tabs[0]) {
+      body.replaceChildren(table([["Package"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Machines", 1], ["Users"], ["Last"]],
+        st.top_installed.filter(p => match(p.package, ...p.users)).map(p => h("tr", {}, h("td", {}, h("b", {}, p.package)),
+          h("td", { class: "num" }, p.install), h("td", { class: "num" }, p.upgrade), h("td", { class: "num" }, p.uninstall),
+          h("td", { class: "num" }, p.failed ? h("span", { class: "badge b-bad" }, p.failed) : "0"), h("td", { class: "num" }, p.machines.length),
+          h("td", { class: "muted" }, list(p.users, 6)), h("td", { class: "muted" }, when(p.last)))),
+        "No installs, upgrades or uninstalls in this period."));
+    } else if (tab === tabs[1]) {
+      body.replaceChildren(table([["Package / program"], ["Days running", 1], ["Machines", 1], ["Avg CPU", 1], ["Avg memory", 1], ["Users"], ["Last seen"]],
+        st.most_used.filter(g => match(g.package, ...g.machines, ...g.users)).map(g => h("tr", {}, h("td", {}, h("b", {}, g.package),
+          h("div", { class: "muted" }, g.source === "process" ? "program only" : g.source || "")),
+          h("td", { class: "num" }, g.machine_days), h("td", { class: "num" }, g.machines.length), h("td", { class: "num" }, pct(g.avg_cpu)),
+          h("td", { class: "num" }, g.avg_ram_mb >= 1024 ? gb(g.avg_ram_mb) : g.avg_ram_mb + " MB"),
+          h("td", { class: "muted" }, list(g.users, 6)), h("td", { class: "muted" }, g.last))),
+        "No usage reported in this period."));
+      body.append(h("div", { class: "note" }, "Days running: on how many machine-days the package's programs were running when a report was sent (2 machines on 3 days = 6). Averages are over those reports."));
+    } else if (tab === tabs[2]) {
+      body.replaceChildren(table([["Package or search"], ["Times", 1], ["Users"], ["Last"]],
+        st.looked_up.filter(x => match(x.package, ...x.users)).map(x => h("tr", {}, h("td", {}, h("code", {}, x.package)),
+          h("td", { class: "num" }, x.count), h("td", { class: "muted" }, list(x.users, 6)), h("td", { class: "muted" }, when(x.last)))),
+        "Nobody looked a package up (smartpm info, search or why) in this period."));
+    } else if (tab === tabs[3]) {
+      body.replaceChildren(table([["User"], ["Installed", 1], ["Upgraded", 1], ["Uninstalled", 1], ["Failed", 1], ["Commands", 1], ["Last active"]],
+        st.users.filter(u => match(u.username)).map(u => h("tr", {}, h("td", {}, h("b", {}, u.username)),
+          h("td", { class: "num" }, u.install), h("td", { class: "num" }, u.upgrade), h("td", { class: "num" }, u.uninstall),
+          h("td", { class: "num" }, u.failed ? h("span", { class: "badge b-bad" }, u.failed) : "0"), h("td", { class: "num" }, u.commands),
+          h("td", { class: "muted" }, when(u.last)))),
+        "No activity in this period."));
+    } else if (tab === tabs[4]) {
+      body.replaceChildren(table([["When"], ["What"], ["Package"], ["Version"], ["Machine"], ["User"], ["Result"]],
+        st.recent.filter(c => match(c.package, c.op, c.hostname, c.username, c.ip)).map(c => h("tr", {}, h("td", { class: "muted" }, when(c.when)),
+          h("td", {}, c.op), h("td", {}, h("b", {}, c.package)), h("td", { class: "mono" }, [c.from, c.to].filter(Boolean).join(" -> ") || "-"),
+          h("td", {}, h("a", { href: "#", onclick: ev => { ev.preventDefault(); go("/machine/" + encodeURIComponent(c.ip || "") + "?id=" + c.machine_id); } }, c.hostname || "?")),
+          h("td", {}, c.username), h("td", {}, h("span", { class: "badge " + (c.status === "ok" ? "b-ok" : "b-bad") }, c.status)))),
+        "No changes in this period."));
+      if (st.recent.length >= 300) body.append(h("div", { class: "note" }, "Showing the newest 300. Pick a shorter period or filter to see others."));
+    } else {
+      body.replaceChildren(table([["Command"], ["Times run", 1], ["With an error", 1]],
+        st.commands.filter(c => match(c.command)).map(c => h("tr", {}, h("td", {}, h("code", {}, "smartpm " + c.command)),
+          h("td", { class: "num" }, c.count), h("td", { class: "num" }, c.problems ? h("span", { class: "badge b-bad" }, c.problems) : "0"))),
+        "No commands reported in this period (machines on smartpm 0.1.15 or newer send them)."));
+    }
+  };
+  const panel = h("div", { class: "panel" });
+  const tabBar = h("div", { class: "toolbar" }, tabs.map(x => h("button", { class: x === kept.statTab ? "primary" : "",
+    onclick: () => { kept.statTab = x; panel.replaceWith(statsPanel(st, onRange)); } }, x)), filter);
+  const range = h("span", { class: "range", style: "margin-left:10px" }, [7, 30, 90, 365].map(d =>
+    h("button", { class: d === st.days ? "primary" : "", onclick: () => onRange(d) }, d === 365 ? "1 year" : d + " days")));
+  const active = st.by_day.filter(d => d.install + d.upgrade + d.uninstall + d.failed);
+  fill();
+  panel.append(h("h2", {}, me.role === "admin" ? "Downloads and usage" : "Your downloads and usage",
+      h("small", {}, "installs, upgrades and uninstalls by smartpm on " + st.machines + " machine" + (st.machines === 1 ? "" : "s")), range),
+    h("div", { class: "stats" }, stat("Installed", t.install, "packages downloaded and installed"), stat("Upgraded", t.upgrade, "packages updated"),
+      stat("Uninstalled", t.uninstall, "packages removed"), stat("Failed", t.failed, t.failed ? "see Problems users hit" : "none"),
+      stat("Different packages", t.packages, "touched in this period"), stat("Commands run", t.commands, t.lookups + " package lookups")),
+    h("div", { class: "legend" }, OPS.map(([, label, color]) => h("span", {}, h("i", { style: "height:10px;width:10px;border-radius:2px;background:" + color }), label)),
+      h("span", {}, "per day (UTC); hover a day for its numbers")),
+    dayChart(st.by_day),
+    h("details", {}, h("summary", {}, "Show the days as a table"), active.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Day"),
+      ...OPS.map(([, label]) => h("th", { class: "num" }, label)), h("th", { class: "num" }, "Failed"))),
+      h("tbody", {}, active.slice().reverse().map(d => h("tr", {}, h("td", {}, d.day), ...OPS.map(([k]) => h("td", { class: "num" }, d[k])), h("td", { class: "num" }, d.failed)))))
+      : h("div", { class: "empty" }, "No changes in this period.")),
+    h("div", { style: "height:12px" }), tabBar, body,
+    h("div", { class: "note" }, "Counted from the reports machines send (after each change, after an error, and at most hourly while smartpm is used). Kept for 400 days."));
+  return panel;
+}
+
 function showLogin(message) {
   clearInterval(timer);
   me = null;
@@ -266,8 +383,9 @@ async function route() {
 async function showAll() {
   document.title = "smartpm machines";
   const render = async () => {
-    let data, probs, pkgs;
-    try { [data, probs, pkgs] = await Promise.all([api("/api/machines"), api("/api/problems"), api("/api/packages")]); } catch (e) { return; }
+    let data, probs, pkgs, st;
+    try { [data, probs, pkgs, st] = await Promise.all([api("/api/machines"), api("/api/problems"), api("/api/packages"),
+      api("/api/stats?days=" + (kept.statDays || 30))]); } catch (e) { return; }
     const ms = data.machines;
     const openProblems = probs.problems;
     const probMachines = new Set(openProblems.map(p => p.machine_id)).size;
@@ -317,6 +435,7 @@ async function showAll() {
         h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Machine", "User", "IP address"].map(t => h("th", {}, t)),
           h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "RAM"), h("th", {}, "Busiest packages"),
           h("th", { class: "num" }, "Installed"), h("th", { class: "num" }, "Updates"), h("th", {}, "Last report"))), body))),
+      statsPanel(st, d => { kept.statDays = d; render(); }),
       packagesPanel(pkgs));
   };
   await render();
@@ -351,7 +470,8 @@ async function showMachine(ip, id) {
     try {
       if (!mid) mid = (await api("/api/lookup?ip=" + encodeURIComponent(ip))).id;
       const m = (await api("/api/machines/" + encodeURIComponent(mid))).machine;
-      draw(m);
+      const st = me.role === "admin" ? null : await api("/api/stats?days=" + (kept.statDays || 30));
+      draw(m, st, render);
     } catch (e) {
       if (e.message !== "signed out") main.replaceChildren(h("div", { class: "panel" }, e.message));
     }
@@ -360,7 +480,7 @@ async function showMachine(ip, id) {
   timer = setInterval(render, 60000);
 }
 
-function draw(m) {
+function draw(m, st, rerender) {
   document.title = (m.hostname || "machine") + " - smartpm";
   const r = m.report;
   if (!r) {
@@ -502,7 +622,8 @@ function draw(m) {
       g.version ? h("div", { class: "muted" }, g.version) : null))),
     Object.keys(r.errors || {}).length ? h("div", { class: "note" }, "Could not read: " + Object.entries(r.errors).map(([k, v]) => k + " (" + v + ")").join("; ")) : null);
 
-  main.replaceChildren(head, stats, problemsPanel, load, usage, vulnPanel, h("div", { class: "cols" }, inst, ups), activityPanel, changes, mgrs);
+  main.replaceChildren(...[head, stats, problemsPanel, load, usage, vulnPanel, h("div", { class: "cols" }, inst, ups), activityPanel, changes,
+    st ? statsPanel(st, d => { kept.statDays = d; rerender(); }) : null, mgrs].filter(Boolean));
 }
 
 document.getElementById("logout").addEventListener("click", async () => {

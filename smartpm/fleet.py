@@ -2,8 +2,10 @@
 
 An admin runs ``smartpm server start`` on one machine. Every other machine runs
 ``smartpm join <url> --code <join code>`` once; from then on smartpm sends a report (system, load
-per package, installed and outdated packages, recent changes) after each install/upgrade/uninstall
-and on ``smartpm report``.
+per package, installed and outdated packages, recent changes and commands) after each
+install/upgrade/uninstall, after an error, at most hourly while smartpm is used, and on
+``smartpm report``. The server keeps the changes, commands and daily package use for the
+statistics (``Store.stats``).
 
 People sign in with a username and password:
 
@@ -61,6 +63,9 @@ FAIL_WINDOW = 300
 FAIL_LIMIT = 10
 OFFLINE_DAYS = 3  # a machine without a report for this long is shown as offline
 PROBLEM_DAYS = 14  # problems older than this are no longer listed
+STATS_KEPT_DAYS = 400  # installs, commands and daily package use are kept this long for the statistics
+LOOKUP_COMMANDS = ("info", "search", "why")  # commands that look a package up
+LOOKUP_VALUE_OPTIONS = {"--eco", "-e", "--limit"}  # options of those commands that take a value
 COOKIE = "smartpm_session"
 ADMIN = "admin"
 _PW_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -141,6 +146,16 @@ class Store:
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS resolved (machine_id TEXT NOT NULL, happened TEXT NOT NULL,
                     by_user TEXT NOT NULL, at INTEGER NOT NULL, note TEXT, PRIMARY KEY (machine_id, happened));
+                CREATE TABLE IF NOT EXISTS changes (machine_id TEXT NOT NULL, happened TEXT NOT NULL,
+                    op TEXT NOT NULL, package TEXT NOT NULL, from_v TEXT, to_v TEXT, status TEXT,
+                    PRIMARY KEY (machine_id, happened, op, package));
+                CREATE INDEX IF NOT EXISTS changes_when ON changes (happened);
+                CREATE TABLE IF NOT EXISTS commands (machine_id TEXT NOT NULL, happened TEXT NOT NULL,
+                    command TEXT NOT NULL, args TEXT NOT NULL, kind TEXT, PRIMARY KEY (machine_id, happened, args));
+                CREATE INDEX IF NOT EXISTS commands_when ON commands (happened);
+                CREATE TABLE IF NOT EXISTS usage_days (machine_id TEXT NOT NULL, day TEXT NOT NULL,
+                    package TEXT NOT NULL, source TEXT, reports INTEGER NOT NULL, cpu REAL NOT NULL,
+                    ram_mb REAL NOT NULL, PRIMARY KEY (machine_id, day, package));
             """)
             cols = {r["name"] for r in self.db.execute("PRAGMA table_info(machines)")}
             if "license_key" not in cols:  # servers created before licenses
@@ -281,6 +296,40 @@ class Store:
             self.db.execute("DELETE FROM samples WHERE machine_id = ? AND ts NOT IN"
                             " (SELECT ts FROM samples WHERE machine_id = ? ORDER BY ts DESC LIMIT ?)",
                             (machine_id, machine_id, SAMPLES_KEPT))
+            self._keep_stats(machine_id, report, now)
+
+    def _keep_stats(self, machine_id: str, report: dict[str, Any], now: int) -> None:
+        """Add a report's changes, commands and package use to the long-term statistics (caller locks)."""
+        for h in report.get("history") or []:
+            if not isinstance(h, dict) or not h.get("when") or not h.get("op") or not h.get("package"):
+                continue
+            self.db.execute("INSERT OR IGNORE INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (machine_id, str(h["when"])[:40], str(h["op"])[:20], str(h["package"])[:200],
+                             _short(h.get("from")), _short(h.get("to")), _short(h.get("status"))))
+        for a in (report.get("activity") or {}).get("recent") or []:
+            if not isinstance(a, dict) or not a.get("when"):
+                continue
+            command = str(a.get("command") or next((w for w in str(a.get("args") or "").split() if not w.startswith("-")), ""))
+            if not command:
+                continue
+            self.db.execute("INSERT OR IGNORE INTO commands VALUES (?, ?, ?, ?, ?)",
+                            (machine_id, str(a["when"])[:40], command[:60], str(a.get("args") or "")[:400],
+                             _short(a.get("kind"))))
+        day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+        for u in (report.get("system") or {}).get("packages") or []:
+            if not isinstance(u, dict) or not u.get("package"):
+                continue
+            try:
+                cpu, ram = float(u.get("cpu") or 0), float(u.get("ram_mb") or 0)
+            except (TypeError, ValueError):
+                continue
+            self.db.execute("INSERT INTO usage_days VALUES (?, ?, ?, ?, 1, ?, ?) ON CONFLICT (machine_id, day, package)"
+                            " DO UPDATE SET reports = reports + 1, cpu = cpu + excluded.cpu, ram_mb = ram_mb + excluded.ram_mb",
+                            (machine_id, day, str(u["package"])[:200], _short(u.get("source")), cpu, ram))
+        old = datetime.fromtimestamp(now - STATS_KEPT_DAYS * 86400, timezone.utc).isoformat()
+        self.db.execute("DELETE FROM changes WHERE machine_id = ? AND happened < ?", (machine_id, old))
+        self.db.execute("DELETE FROM commands WHERE machine_id = ? AND happened < ?", (machine_id, old))
+        self.db.execute("DELETE FROM usage_days WHERE machine_id = ? AND day < ?", (machine_id, old[:10]))
 
     def password_for_machine(self, machine_id: str) -> tuple[str, str]:
         with self.lock:
@@ -402,6 +451,131 @@ class Store:
         return {"installed": sorted(installed.values(), key=lambda p: (-p["count"], p["ref"].lower())),
                 "using": sorted(using.values(), key=lambda g: (-g["ram_mb"], -g["cpu"])), "machines": len(rows)}
 
+    def stats(self, username: str | None = None, days: int = 30) -> dict[str, Any]:
+        """Installs, upgrades and uninstalls over time, the most installed, used and looked-up packages.
+
+        Built from every report a machine sent (kept ``STATS_KEPT_DAYS``); ``username`` limits it to
+        that user's machines.
+        """
+        now = self.now()
+        since = datetime.fromtimestamp(now - days * 86400, timezone.utc).isoformat()
+        where = " AND m.username = ?" if username else ""
+        arg = (username,) if username else ()
+        with self.lock:
+            changes = self.db.execute(
+                "SELECT c.*, m.hostname, m.username, m.seen_ip FROM changes c JOIN machines m ON m.id = c.machine_id"
+                " WHERE c.happened >= ?" + where + " ORDER BY c.happened DESC", (since, *arg)).fetchall()
+            commands = self.db.execute(
+                "SELECT c.*, m.username FROM commands c JOIN machines m ON m.id = c.machine_id"
+                " WHERE c.happened >= ?" + where, (since, *arg)).fetchall()
+            usage = self.db.execute(
+                "SELECT u.*, m.hostname, m.username FROM usage_days u JOIN machines m ON m.id = u.machine_id"
+                " WHERE u.day >= ?" + where, (since[:10], *arg)).fetchall()
+            machines = self.db.execute("SELECT COUNT(*) FROM machines m WHERE 1 = 1" + where, arg).fetchone()[0]
+
+        day_list = [datetime.fromtimestamp(now - i * 86400, timezone.utc).date().isoformat() for i in range(days - 1, -1, -1)]
+        by_day = {d: {"day": d, "install": 0, "upgrade": 0, "uninstall": 0, "failed": 0} for d in day_list}
+        totals = {"install": 0, "upgrade": 0, "uninstall": 0, "rollback": 0, "failed": 0}
+        top: dict[str, dict[str, Any]] = {}
+        people: dict[str, dict[str, Any]] = {}
+        for c in changes:
+            ok = c["status"] == "ok"
+            op = c["op"]
+            if ok:
+                totals[op] = totals.get(op, 0) + 1
+            else:
+                totals["failed"] += 1
+            d = by_day.get(c["happened"][:10])
+            if d is not None:
+                key = op if ok and op in d else ("failed" if not ok else None)
+                if key:
+                    d[key] += 1
+            ref = c["package"]
+            t = top.setdefault(ref.lower(), {"package": ref, "install": 0, "upgrade": 0, "uninstall": 0, "failed": 0,
+                                             "machines": set(), "users": set(), "last": ""})
+            if ok and op in t:
+                t[op] += 1
+            elif not ok:
+                t["failed"] += 1
+            t["machines"].add(c["machine_id"])
+            t["users"].add(c["username"])
+            t["last"] = max(t["last"], c["happened"])
+            u = people.setdefault(c["username"], {"username": c["username"], "install": 0, "upgrade": 0, "uninstall": 0,
+                                                  "failed": 0, "commands": 0, "last": ""})
+            if ok and op in u:
+                u[op] += 1
+            elif not ok:
+                u["failed"] += 1
+            u["last"] = max(u["last"], c["happened"])
+
+        cmd_count: dict[str, dict[str, Any]] = {}
+        looked: dict[str, dict[str, Any]] = {}
+        for c in commands:
+            g = cmd_count.setdefault(c["command"], {"command": c["command"], "count": 0, "problems": 0})
+            g["count"] += 1
+            g["problems"] += 0 if c["kind"] == "ok" else 1
+            u = people.setdefault(c["username"], {"username": c["username"], "install": 0, "upgrade": 0, "uninstall": 0,
+                                                  "failed": 0, "commands": 0, "last": ""})
+            u["commands"] += 1
+            u["last"] = max(u["last"], c["happened"])
+            if c["command"] in LOOKUP_COMMANDS:
+                words, skip = [], False
+                for w in c["args"].split()[1:]:
+                    if skip:
+                        skip = False
+                    elif w.startswith("-"):
+                        skip = w in LOOKUP_VALUE_OPTIONS
+                    else:
+                        words.append(w)
+                for w in words[:5]:
+                    lk = looked.setdefault(w.lower(), {"package": w, "count": 0, "users": set(), "last": ""})
+                    lk["count"] += 1
+                    lk["users"].add(c["username"])
+                    lk["last"] = max(lk["last"], c["happened"])
+
+        used: dict[str, dict[str, Any]] = {}
+        for r in usage:
+            g = used.setdefault(r["package"].lower(), {"package": r["package"], "source": r["source"], "machine_days": 0,
+                                                       "machines": set(), "users": set(), "reports": 0,
+                                                       "cpu": 0.0, "ram_mb": 0.0, "last": ""})
+            g["machine_days"] += 1
+            g["machines"].add(r["hostname"] or r["machine_id"])
+            g["users"].add(r["username"])
+            g["reports"] += r["reports"]
+            g["cpu"] += r["cpu"]
+            g["ram_mb"] += r["ram_mb"]
+            g["last"] = max(g["last"], r["day"])
+
+        def done(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            for x in rows:
+                for k in ("machines", "users"):
+                    if isinstance(x.get(k), set):
+                        x[k] = sorted(str(v) for v in x[k])
+            return rows
+
+        most_used = []
+        for g in used.values():
+            n = g.pop("reports") or 1
+            g["avg_cpu"] = round(g.pop("cpu") / n, 1)
+            g["avg_ram_mb"] = round(g.pop("ram_mb") / n, 1)
+            most_used.append(g)
+        return {
+            "days": days, "since": since, "machines": machines,
+            "totals": {**totals, "packages": len(top), "commands": len(commands),
+                       "lookups": sum(x["count"] for x in looked.values())},
+            "by_day": list(by_day.values()),
+            "top_installed": done(sorted(top.values(), key=lambda t: (-(t["install"] + t["upgrade"]), -t["failed"],
+                                                                      t["package"].lower()))[:200]),
+            "most_used": done(sorted(most_used, key=lambda g: (-g["machine_days"], -len(g["machines"]), -g["avg_ram_mb"]))[:200]),
+            "looked_up": done(sorted(looked.values(), key=lambda x: (-x["count"], x["package"].lower()))[:100]),
+            "commands": sorted(cmd_count.values(), key=lambda g: (-g["count"], g["command"])),
+            "users": sorted(people.values(), key=lambda u: (-(u["install"] + u["upgrade"] + u["uninstall"]), -u["commands"],
+                                                            u["username"])),
+            "recent": [{"when": c["happened"], "op": c["op"], "package": c["package"], "from": c["from_v"], "to": c["to_v"],
+                        "status": c["status"], "machine_id": c["machine_id"], "hostname": c["hostname"],
+                        "username": c["username"], "ip": c["seen_ip"]} for c in changes[:300]],
+        }
+
     def remove_machine(self, machine_id: str) -> bool:
         """Forget a machine: its reports, load history, its user and that user's sessions."""
         with self.lock, self.db:
@@ -411,6 +585,8 @@ class Store:
             self.db.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
             self.db.execute("DELETE FROM samples WHERE machine_id = ?", (machine_id,))
             self.db.execute("DELETE FROM resolved WHERE machine_id = ?", (machine_id,))
+            for table in ("changes", "commands", "usage_days"):
+                self.db.execute(f"DELETE FROM {table} WHERE machine_id = ?", (machine_id,))
             others = self.db.execute("SELECT 1 FROM machines WHERE username = ?", (row["username"],)).fetchone()
             if not others:
                 self.db.execute("DELETE FROM users WHERE username = ? AND role = 'user'", (row["username"],))
@@ -450,6 +626,10 @@ class Store:
     def logout(self, token: str) -> None:
         with self.lock, self.db:
             self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+
+
+def _short(v: Any, size: int = 80) -> str | None:
+    return None if v is None else str(v)[:size]
 
 
 def machine_problems(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -624,6 +804,14 @@ class FleetApi:
         if (m, p) == ("GET", "/api/packages"):
             username, role = self._user(req)
             return Reply(200, {"ok": True, **self.store.packages(None if role == "admin" else username)})
+        if (m, p) == ("GET", "/api/stats"):
+            username, role = self._user(req)
+            try:
+                days = int((req.query.get("days") or ["30"])[0] or 30)
+            except ValueError:
+                days = 30
+            return Reply(200, {"ok": True, **self.store.stats(None if role == "admin" else username,
+                                                             max(1, min(days, STATS_KEPT_DAYS)))})
         if (m, p) == ("GET", "/api/lookup"):
             username, role = self._user(req)
             ip = (req.query.get("ip") or [""])[0]

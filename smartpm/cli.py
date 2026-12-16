@@ -2479,5 +2479,8 @@ def log_activity(argv: list[str], code: int, seconds: float, kind: str | None = 
                                 version=__version__)
         if entry and entry["kind"] not in ("ok", "usage", "cancelled"):
             activity.report_soon()
+        elif entry and entry["command"] not in ("report", "join", "leave", "server", "") and \
+                not entry["command"].startswith("server "):
+            activity.report_soon(activity.REFRESH_GAP)
     except Exception:  # the log must never change how a command ends
         pass

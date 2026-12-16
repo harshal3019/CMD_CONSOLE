@@ -50,7 +50,7 @@ def test_kinds_follow_the_exit_code():
 def run_main(monkeypatch, argv, fake_app):
     monkeypatch.setattr(sys, "argv", ["smartpm", *argv])
     monkeypatch.setattr(cli, "app", fake_app)
-    monkeypatch.setattr(activity, "report_soon", lambda: False)
+    monkeypatch.setattr(activity, "report_soon", lambda *a: False)
     cli.STATE.pop("error", None), cli.STATE.pop("failures", None), cli.STATE.pop("ran", None)
 
 

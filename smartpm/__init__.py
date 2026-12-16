@@ -1,3 +1,3 @@
 """smartpm - a Windows-first universal package manager."""
 
-__version__ = "0.1.17"
+__version__ = "0.1.18"

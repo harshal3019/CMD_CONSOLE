@@ -1,6 +1,6 @@
 # smartpm command reference
 
-Every smartpm command, what it does, its options and examples. Written for smartpm 0.1.17.
+Every smartpm command, what it does, its options and examples. Written for smartpm 0.1.18.
 
 - New to smartpm? Start with [First steps](#first-steps), then look up commands as you need them.
 - Every command also explains itself: `smartpm <command> --help`.

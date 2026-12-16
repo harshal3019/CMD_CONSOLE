@@ -841,14 +841,14 @@ Attach those files to a bug report; they become test fixtures.
 
 ## Releasing (maintainers)
 
-**Release checklist** (example: v0.1.17; the PyPI and GitHub setup lines were one-time and are done):
+**Release checklist** (example: v0.1.18; the PyPI and GitHub setup lines were one-time and are done):
 
 - [ ] pypi.org: *Your projects -> Publishing -> Add a pending publisher* (values in step 3).
 - [ ] GitHub *Settings -> Environments*: create `pypi` (optionally require your approval).
 - [ ] GitHub *Settings -> General -> Default branch*: `main`.
 - [ ] CI is green on `main` (Actions tab).
 - [ ] `CHANGELOG.md` has a section for the version.
-- [ ] `git tag v0.1.17 && git push origin v0.1.17`, then watch the *Release* workflow.
+- [ ] `git tag v0.1.18 && git push origin v0.1.18`, then watch the *Release* workflow.
 - [ ] Submit the winget manifests (step 4); check `pipx install smartpm` on a clean machine.
 
 1. Bump `__version__` in `smartpm/__init__.py` (the only place the version lives), add a

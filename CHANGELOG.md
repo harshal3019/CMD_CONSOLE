@@ -2,7 +2,7 @@
 
 All notable changes to smartpm. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.18 - 2026-12-16
 
 ### Fixed
 - `smartpm recommend "pdf editor"` suggested code editors: a task whose words cover the whole query
